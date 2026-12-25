@@ -636,6 +636,26 @@ mod tests {
     }
 
     #[test]
+    fn scan_ignores_reserved_session_trash_directory() {
+        let fixture = TempFixture::new("session-trash");
+        let workspace = fixture.path().join("workspace");
+        let trash = workspace.join(SESSION_TRASH_DIR_NAME);
+        fs::create_dir_all(trash.join("files")).unwrap();
+        fs::create_dir_all(trash.join("info")).unwrap();
+        fs::write(trash.join("files").join("deleted.txt"), b"deleted").unwrap();
+        fs::write(trash.join("info").join("deleted.txt.trashinfo"), b"info").unwrap();
+        fs::write(workspace.join("visible.txt"), b"visible").unwrap();
+        let snapshot = scan_workspace(&workspace).unwrap();
+        let paths: Vec<&str> = snapshot
+            .entries
+            .iter()
+            .map(|entry| entry.relative_path.as_str())
+            .collect();
+        assert_eq!(paths, vec!["visible.txt"]);
+        assert!(snapshot.unsupported.is_empty());
+    }
+
+    #[test]
     fn scan_rejects_missing_non_directory_and_symlink_roots() {
         let fixture = TempFixture::new("root-errors");
         let missing = fixture.path().join("missing");
