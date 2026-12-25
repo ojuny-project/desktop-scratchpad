@@ -39,30 +39,24 @@ Every visible node at tree depth `d` from the structure root lies on concentric 
 
 All nodes at the same depth share one radius `R_d` from the structure root.
 
-Ring radii are chosen so nodes cannot overlap:
+Ring radii are chosen from the footprint rectangles and clearance `g` rather than from circumscribed collision discs:
 
 ```text
-R_1 >= 2 * r + g
-R_d >= R_(d-1) + 2 * r + g
+clear_x = W + g
+clear_y = H + g
 ```
 
-In addition, adjacent visible nodes on the same ring, sorted by angle including the wrap-around pair, must satisfy:
-
-```text
-2 * R_d * sin(delta / 2) >= 2 * r + g
-```
-
-where `delta` is their angular separation. `R_d` is the maximum of the radial bound and all same-ring angular bounds for that depth. Adjacent rings are separated by at least one node diameter plus clearance, so no pair of nodes on different rings can overlap.
+Two nodes are clear when `|dx| >= clear_x` or `|dy| >= clear_y`. Each `R_d` is the smallest radius at least one clearance gap beyond `R_(d-1)` that keeps every depth-`d` node rectangle clear of every other depth-`d` node and of every node on an earlier ring. This keeps concentric rings tight instead of forcing a full node diameter between layers in every direction.
 
 ### Angular sectors
 
-- The root's angular space is the full circle partitioned into equal sectors, one per direct child in child order.
-- Each child center sits at the middle angle of its sector.
-- An expanded child folder's sector is partitioned equally among its own children on the next ring. Each grandchild center sits at the middle angle of its sub-sector.
-- Multiple expanded subfolders therefore occupy separate radial segments of the same deeper ring. Their descendants do not share the whole circle at that depth.
-- This recursion repeats for nested subfolders. Angular order follows child order counterclockwise.
+- The root's angular space is the full circle. Each child gets a share proportional to its visible subtree node count, so a folder containing many files claims a wider segment than small siblings.
+- Each child center sits at the middle angle of its weighted share.
+- An expanded child folder's share becomes its sector, capped to at least a quarter turn (90 degrees) for small subtrees and expanded up to a wider arc as its visible subtree grows. A sparse single subfolder therefore uses a bounded arc instead of a full ring, while a dense subfolder gets enough arc to avoid an oversized ring.
+- An expanded folder's sector is partitioned among its own children on the next ring using the same weighted rule, and each grandchild center sits at the middle angle of its sub-share.
+- Multiple expanded subfolders occupy separate radial segments of the same deeper ring. This recursion repeats for nested subfolders. Angular order follows child order counterclockwise.
 
-Layout records for each folder with visible children: the ring center (the structure root position), the children ring radius, the folder's sector start angle, and its sector width. Child slot angles are the centers of equal sub-sectors inside that sector.
+Layout records for each folder with visible children: the ring center (the structure root position), the children ring radius, the folder's sector start angle, and its sector width. Child slot angles are the centers of weighted sub-sectors inside that sector.
 
 ### Child order and insertion
 

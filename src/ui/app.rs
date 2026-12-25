@@ -918,11 +918,7 @@ impl AppState {
                     );
                     continue;
                 }
-                let position = self
-                    .rendered
-                    .get(&node)
-                    .copied()
-                    .or(preview_position);
+                let position = self.rendered.get(&node).copied().or(preview_position);
                 if let Some(position) = position {
                     positions.insert(node, position);
                 }

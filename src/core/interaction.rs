@@ -1735,9 +1735,11 @@ mod tests {
             }
         );
         let outside_sector = polar(top_ring.center, top_ring.radius, 0.0);
-        controller.motion(&scene, outside_sector);
-        let drag = controller.active_drag().unwrap();
-        assert_ne!(drag.target().folder(), Some(top));
+        let mut outside_controller = InteractionController::new();
+        outside_controller.press(&scene, Some(source), source_center, false);
+        outside_controller.motion(&scene, outside_sector);
+        let outside_drag = outside_controller.active_drag().unwrap();
+        assert_ne!(outside_drag.target().folder(), Some(top));
     }
 
     #[test]

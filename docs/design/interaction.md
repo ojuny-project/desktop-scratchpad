@@ -47,7 +47,7 @@ A drag begins after the platform drag threshold is exceeded.
 ### Free drag and capture boundaries
 
 - Free drag moves the dragged structure or extracted preview group with the pointer, preserving the initial grab offset. Dragging never pushes or moves other structures; folders and items remain fixed and can be used as drop targets.
-- A node starts outside every ring in free state. It enters a folder's ring only after its pointer crosses that folder's capture boundary within the folder's angular sector.
+- A node starts outside every ring in free state. It enters a folder's ring only after its pointer crosses that folder's capture boundary within the folder's angular sector. Pointer positions in the other angular sectors never capture that folder's ring, including the upper/top segment when another folder owns that wedge.
 - A captured node leaves its ring only after the pointer point crosses the escape boundary. The capture and escape boundaries are separated by a dead zone, so small boundary crossings do not toggle membership.
 - Entering another ring creates a preview insertion at the matching angular position. Leaving that ring cancels the preview insertion and restores free drag.
 - Leaving a ring in preview recalculates the former parent's ring immediately so siblings close ranks and outside structures yield elastically.

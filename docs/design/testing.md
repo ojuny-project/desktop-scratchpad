@@ -29,9 +29,12 @@ Core and filesystem tests are part of `cargo test` and run in the Nix package ch
 
 - The structure root is the center; direct children share ring 1 at equal radius from the root.
 - All visible nodes at depth d share one larger ring d around the same root, not rings centered on subfolders.
-- Children partition the parent angular sector into equal sub-sectors and sit at sub-sector midpoints.
+- Children partition the parent angular sector into weighted sub-sectors based on visible subtree size, and sit at the middle angles of those sub-sectors.
+- Small subfolder sectors are capped to a quarter turn; a single sparse subfolder uses a bounded arc instead of a full ring, while a subtree with many files receives a wider sector.
+- A heavy subfolder gets a wider sector than light siblings, preventing an oversized outer ring for that folder.
+- Ring radii derive from footprint rectangle clearance instead of circumscribed disc spacing, so the second ring is tight when node angles avoid overlap.
 - Two expanded subfolders place their children on the same outer ring in separate angular sectors.
-- Adjacent nodes on a ring, adjacent rings, and the root clearance never overlap.
+- Adjacent nodes on a ring, adjacent rings, and the root clearance never overlap by footprint rectangles.
 - Dense rings increase R_d to satisfy the angular separation bound.
 - Collapsed folders hide their descendants and remove deeper rings.
 - Expanding a nested folder increases the structure footprint around the root.
@@ -56,6 +59,7 @@ Core and filesystem tests are part of `cargo test` and run in the Nix package ch
 
 - Press and drag below the threshold selects without starting a drag.
 - Dragging a ring child starts captured; dragging a top-level structure starts free.
+- Free dragging captures only a folder whose ring radial band contains the pointer within that folder's angular sector, including the top segment; pointer angles outside the sector do not capture that folder.
 - Captured drags stay at ring radius regardless of radial pointer movement.
 - Angular order changes only after crossing midpoint plus margin and requires the opposite crossing to reverse.
 - Capture occurs inside the capture boundary; leaving requires crossing the larger escape boundary.
@@ -189,7 +193,7 @@ Run this matrix on a live Wayland session and a live X11 session, with the scrat
 | Launch | Workspace directory is created under default or configured parent with owner-only permissions. Empty hint is visible. |
 | Hide and summon | Hiding and showing keeps nodes, layout, zoom, pan, selection, and pending cut state. |
 | Pan | Empty primary drag, middle drag, Space-primary drag, wheel, and touchpad scroll pan without limits. |
-| Zoom | Ctrl-wheel, pinch, Ctrl-plus/minus, Ctrl+0, and toolbar controls zoom around the correct point with bounds enforced. |
+| Zoom | Ctrl-wheel, pinch, Ctrl-plus/minus, Ctrl+0, and toolbar controls zoom around the correct point with bounds enforced; ring guides, connector lines, overlays, icons, and labels remain aligned at every zoom. |
 | Radial folders | Direct children appear on ring 1 around the root; nested descendants appear on larger concentric rings around the same root, with expanded subfolders split into separate angular sectors of the outer ring. |
 | Elastic motion | Expanding pushes whole nearby structures; collapsing returns them smoothly to anchors; dragging a structure over another does not push or move the other structure, and folders stay fixed as drop targets. |
 | Ring capture | Dragging in a folder's ring sector snaps within that sector, requires midpoint plus margin to reorder, uses the dead zone at boundaries, and extracts only past the escape boundary. |

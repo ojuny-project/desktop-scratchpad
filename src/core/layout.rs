@@ -272,9 +272,7 @@ fn sector_width_cap(subtree_size: usize, has_visible_children: bool) -> f64 {
     if !has_visible_children {
         TAU
     } else {
-        ((subtree_size as f64) * SECTOR_SLOT_ANGLE)
-            .max(MIN_SUBFOLDER_SECTOR_WIDTH)
-            .min(TAU)
+        ((subtree_size as f64) * SECTOR_SLOT_ANGLE).clamp(MIN_SUBFOLDER_SECTOR_WIDTH, TAU)
     }
 }
 
@@ -387,10 +385,7 @@ fn compute_ring_radii(
                 }
                 let cos_angle = first.angle.cos();
                 let sin_angle = first.angle.sin();
-                for previous in visible_nodes
-                    .iter()
-                    .filter(|entry| entry.depth < depth)
-                {
+                for previous in visible_nodes.iter().filter(|entry| entry.depth < depth) {
                     let previous_radius = radii[previous.depth];
                     let previous_x = previous_radius * previous.angle.cos();
                     let previous_y = previous_radius * previous.angle.sin();
@@ -584,9 +579,7 @@ mod tests {
         }
         let sibling_center = layout.position(sibling).unwrap();
         assert!(angular_distance(angle_from(root_center, nested_center), 3.0 * PI / 4.0) < 1e-7);
-        assert!(
-            angular_distance(angle_from(root_center, sibling_center), 7.0 * PI / 4.0) < 1e-7
-        );
+        assert!(angular_distance(angle_from(root_center, sibling_center), 7.0 * PI / 4.0) < 1e-7);
         assert!(
             angular_distance(
                 angle_from(root_center, layout.position(first_leaf).unwrap()),
