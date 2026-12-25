@@ -332,8 +332,18 @@ impl TestSession {
 
     pub fn close_context_menu(&self) {
         if let Some(popover) = self.state.borrow_mut().context_popover.take() {
-            popover.popdown();
+            if popover.parent().is_some() {
+                popover.popdown();
+            }
         }
+    }
+
+    pub fn activate_context_action(&self, name: &str) -> bool {
+        let popover = self.state.borrow_mut().context_popover.clone();
+        let Some(popover) = popover else {
+            return false;
+        };
+        gtk::prelude::WidgetExt::activate_action(&popover, name, None).is_ok()
     }
 
     pub fn cancel_inline_entry(&self) {
@@ -3198,7 +3208,7 @@ impl AppState {
                 self.refresh_ui();
                 let menu = self.build_node_menu(node);
                 if let Some(previous) = self.context_popover.take() {
-                    if previous.is_visible() {
+                    if previous.parent().is_some() {
                         previous.popdown();
                     }
                 }
@@ -3220,7 +3230,7 @@ impl AppState {
                 self.refresh_ui();
                 let menu = self.build_empty_menu();
                 if let Some(previous) = self.context_popover.take() {
-                    if previous.is_visible() {
+                    if previous.parent().is_some() {
                         previous.popdown();
                     }
                 }

@@ -299,7 +299,7 @@ fn headless_gtk_smoke() {
     render_canvas_checked(window.canvas());
 
     session.open_empty_context_menu(250.0, 200.0);
-    assert!(session.activate_canvas_action("win.ctx-new-folder-here"));
+    assert!(session.activate_context_action("win.ctx-new-folder-here"));
     let entry = wait_for_entry(&session);
     assert_eq!(entry.text().as_str(), "New Folder");
     session.cancel_inline_entry();
@@ -349,7 +349,7 @@ fn headless_gtk_smoke() {
     render_canvas_checked(window.canvas());
 
     assert!(session.open_node_context_menu("Alpha"));
-    assert!(session.activate_canvas_action("win.ctx-rename"));
+    assert!(session.activate_context_action("win.ctx-rename"));
     let entry = wait_for_entry(&session);
     assert_eq!(entry.text().as_str(), "Alpha");
     session.cancel_inline_entry();

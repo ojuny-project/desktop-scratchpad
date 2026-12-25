@@ -1703,6 +1703,44 @@ mod tests {
     }
 
     #[test]
+    fn free_drag_capture_respects_folder_sector_including_top_segment() {
+        let mut tree = WorkspaceTree::new();
+        let root = add_folder(&mut tree, "root", None);
+        tree.set_anchor(root, Point::new(0.0, 0.0)).unwrap();
+        tree.set_expanded(root, true).unwrap();
+        let bottom = add_folder(&mut tree, "bottom", Some(root));
+        let top = add_folder(&mut tree, "top", Some(root));
+        tree.set_expanded(bottom, true).unwrap();
+        tree.set_expanded(top, true).unwrap();
+        add_file(&mut tree, "bottom.txt", Some(bottom));
+        add_file(&mut tree, "top.txt", Some(top));
+        let source = add_file(&mut tree, "source.txt", None);
+        tree.set_anchor(source, Point::new(0.0, -900.0)).unwrap();
+        let scene = scene_for(&tree);
+        let top_ring = scene.ring(top).unwrap().clone();
+        assert_close(top_ring.sector_start, 5.0 * std::f64::consts::PI / 4.0);
+        assert_close(top_ring.sector_width, std::f64::consts::PI / 2.0);
+        let source_center = scene.node_center(source).unwrap();
+        let mut controller = InteractionController::new();
+        controller.press(&scene, Some(source), source_center, false);
+        let top_segment = polar(top_ring.center, top_ring.radius, 270.0);
+        controller.motion(&scene, top_segment);
+        let drag = controller.active_drag().unwrap();
+        assert_eq!(drag.mode(), DragMode::Captured { folder: top });
+        assert_eq!(
+            drag.target(),
+            DropTarget::Ring {
+                folder: top,
+                insertion_index: 0
+            }
+        );
+        let outside_sector = polar(top_ring.center, top_ring.radius, 0.0);
+        controller.motion(&scene, outside_sector);
+        let drag = controller.active_drag().unwrap();
+        assert_ne!(drag.target().folder(), Some(top));
+    }
+
+    #[test]
     fn reentering_same_ring_previews_insertion_at_matching_angle() {
         let mut tree = WorkspaceTree::new();
         let folder = add_folder(&mut tree, "folder", None);
