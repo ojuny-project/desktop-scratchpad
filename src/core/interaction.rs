@@ -1,10 +1,12 @@
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::f64::consts::PI;
 
 use crate::core::geometry::{angular_distance, place_anchors_at_positions, Point, TAU};
 use crate::core::ids::NodeId;
-use crate::core::layout::LayoutResult;
+use crate::core::layout::{
+    allocate_child_sectors, compute_visible_subtree_sizes, ChildSector, LayoutResult,
+};
 use crate::core::metrics::NodeMetrics;
 use crate::core::tree::{NodeKind, WorkspaceTree};
 
@@ -318,10 +320,15 @@ pub struct DragScene {
     pub rings: BTreeMap<NodeId, RingGeometry>,
     pub visible_nodes: Vec<NodeId>,
     pub anchors: BTreeMap<NodeId, Point>,
+    pub subtree_sizes: HashMap<NodeId, usize>,
 }
 
 impl DragScene {
     pub fn from_layout(tree: &WorkspaceTree, layout: &LayoutResult, metrics: NodeMetrics) -> Self {
+        let mut subtree_sizes = HashMap::new();
+        for &root in tree.top_level_nodes() {
+            subtree_sizes.extend(compute_visible_subtree_sizes(tree, root));
+        }
         let mut scene = Self {
             metrics,
             node_centers: BTreeMap::new(),
@@ -337,6 +344,7 @@ impl DragScene {
                 .iter()
                 .filter_map(|&root| tree.anchor(root).map(|anchor| (root, anchor)))
                 .collect(),
+            subtree_sizes,
         };
         for node in tree.nodes() {
             scene.parents.insert(node.id, node.parent);
@@ -702,6 +710,20 @@ impl DragController {
         self.orders.get(&folder).map(Vec::as_slice)
     }
 
+    fn child_sectors(
+        &self,
+        scene: &DragScene,
+        ring: &RingGeometry,
+        order: &[NodeId],
+    ) -> Vec<ChildSector> {
+        allocate_child_sectors(
+            order,
+            ring.sector_start,
+            ring.sector_width,
+            &scene.subtree_sizes,
+        )
+    }
+
     fn update_free(&mut self, scene: &DragScene, pointer: Point) {
         let delta = Point::new(
             pointer.x - self.press_pointer.x,
@@ -766,6 +788,40 @@ impl DragController {
             candidate,
             self.last_capture_angle.unwrap_or(ring.reference_angle),
         );
+        let margin = sector_boundary_margin(scene, &ring);
+        if !angle_within_sector_with_margin(angle, ring.sector_start, ring.sector_width, margin) {
+            if let Some(next_folder) =
+                find_sibling_ring_segment(scene, &self.items, &ring, candidate)
+            {
+                if next_folder != folder {
+                    if let Some(next_ring) = scene.rings.get(&next_folder).cloned() {
+                        self.mode = DragMode::Captured {
+                            folder: next_folder,
+                        };
+                        self.last_capture_angle = Some(angle_around(
+                            next_ring.center,
+                            candidate,
+                            next_ring.reference_angle,
+                        ));
+                        let insertion_index = compute_ring_insertion_index(
+                            scene,
+                            next_folder,
+                            &self.items,
+                            self.primary_offset,
+                            candidate,
+                        );
+                        self.target = DropTarget::Ring {
+                            folder: next_folder,
+                            insertion_index,
+                        };
+                        self.refusal = first_refusal(scene, &self.items, next_folder);
+                        self.recompute_orders(scene);
+                        self.update_captured_positions(scene);
+                        return;
+                    }
+                }
+            }
+        }
         self.last_capture_angle = Some(angle);
 
         let remaining = remaining_order(scene, folder, &self.items);
@@ -787,9 +843,12 @@ impl DragController {
             let wraps = is_full_circle(ring.sector_width);
             let max_steps = total + 1;
             for _ in 0..max_steps {
+                let candidate_order = insert_block(&remaining, &self.items, insertion_index);
+                let sectors = self.child_sectors(scene, &ring, &candidate_order);
                 let slot_index = (insertion_index + self.primary_offset).min(total - 1);
-                let slot_angle =
-                    sector_slot_angle(ring.sector_start, ring.sector_width, total, slot_index);
+                let Some(slot_angle) = sectors.get(slot_index).map(|sector| sector.angle) else {
+                    break;
+                };
                 let delta = wrap_signed_angle(angle - slot_angle);
                 if delta > threshold {
                     if insertion_index < remaining_len {
@@ -870,16 +929,17 @@ impl DragController {
             let Some(order) = self.orders.get(&folder) else {
                 return;
             };
-            let count = order.len();
-            if count == 0 {
+            if order.is_empty() {
                 BTreeMap::new()
             } else {
+                let sectors = self.child_sectors(scene, &ring, order);
                 let mut map = BTreeMap::new();
                 for &item in &self.items {
                     if let Some(index) = order.iter().position(|&candidate| candidate == item) {
-                        let angle =
-                            sector_slot_angle(ring.sector_start, ring.sector_width, count, index);
-                        let offset = Point::from_polar(ring.radius, angle);
+                        let Some(slot) = sectors.get(index) else {
+                            continue;
+                        };
+                        let offset = Point::from_polar(ring.radius, slot.angle);
                         map.insert(
                             item,
                             Point::new(ring.center.x + offset.x, ring.center.y + offset.y),
@@ -906,7 +966,10 @@ fn resolve_free_target(
 ) -> FreeResolution {
     let mut best_folder: Option<(f64, NodeId)> = None;
     for &folder in &scene.folder_nodes {
-        if items.contains(&folder) {
+        if items
+            .iter()
+            .any(|&item| scene.is_same_or_descendant_of(folder, item))
+        {
             continue;
         }
         let Some(&center) = scene.node_centers.get(&folder) else {
@@ -938,27 +1001,42 @@ fn resolve_free_target(
     }
 
     let capture_boundary = scene.metrics.capture_boundary();
-    let mut best_ring: Option<(f64, NodeId)> = None;
+    let mut best_ring: Option<(f64, f64, NodeId)> = None;
     for (&folder, ring) in &scene.rings {
+        if items
+            .iter()
+            .any(|&item| scene.is_same_or_descendant_of(folder, item))
+        {
+            continue;
+        }
         let angle = angle_around(ring.center, candidate, ring.reference_angle);
         if !angle_within_sector(angle, ring.sector_start, ring.sector_width) {
             continue;
         }
         let offset = radial_band_offset(candidate, ring.center, ring.radius);
         if offset < capture_boundary {
+            let center_angle = ring.sector_start + ring.sector_width / 2.0;
+            let angular_offset = if is_full_circle(ring.sector_width) {
+                0.0
+            } else {
+                angular_distance(angle, center_angle)
+            };
             let replace = match best_ring {
                 None => true,
-                Some((best_offset, best_folder)) => {
+                Some((best_offset, best_angular, best_folder)) => {
                     offset < best_offset - 1e-12
-                        || ((offset - best_offset).abs() <= 1e-12 && folder < best_folder)
+                        || ((offset - best_offset).abs() <= 1e-12
+                            && (angular_offset < best_angular - 1e-12
+                                || ((angular_offset - best_angular).abs() <= 1e-12
+                                    && folder < best_folder)))
                 }
             };
             if replace {
-                best_ring = Some((offset, folder));
+                best_ring = Some((offset, angular_offset, folder));
             }
         }
     }
-    if let Some((_, folder)) = best_ring {
+    if let Some((_, _, folder)) = best_ring {
         let insertion_index =
             compute_ring_insertion_index(scene, folder, items, primary_offset, candidate);
         let target = DropTarget::Ring {
@@ -1034,8 +1112,17 @@ fn compute_ring_insertion_index(
     let mut best_index = 0usize;
     let mut best_distance = f64::INFINITY;
     for insertion_index in 0..=remaining_len {
+        let candidate_order = insert_block(&remaining, items, insertion_index);
+        let sectors = allocate_child_sectors(
+            &candidate_order,
+            ring.sector_start,
+            ring.sector_width,
+            &scene.subtree_sizes,
+        );
         let slot_index = (insertion_index + primary_offset).min(total - 1);
-        let slot_angle = sector_slot_angle(ring.sector_start, ring.sector_width, total, slot_index);
+        let Some(slot_angle) = sectors.get(slot_index).map(|sector| sector.angle) else {
+            continue;
+        };
         let distance = angular_distance(angle, slot_angle);
         if distance < best_distance - 1e-12 {
             best_distance = distance;
@@ -1085,6 +1172,74 @@ fn angle_within_sector(angle: f64, sector_start: f64, sector_width: f64) -> bool
     }
     let relative = (angle - sector_start).rem_euclid(TAU);
     relative <= sector_width + 1e-9 || relative >= TAU - 1e-9
+}
+
+fn sector_boundary_margin(scene: &DragScene, ring: &RingGeometry) -> f64 {
+    if is_full_circle(ring.sector_width) {
+        return 0.0;
+    }
+    let angular = scene.metrics.clearance() / ring.radius.max(1.0);
+    angular.min(ring.sector_width * 0.15)
+}
+
+fn angle_within_sector_with_margin(
+    angle: f64,
+    sector_start: f64,
+    sector_width: f64,
+    margin: f64,
+) -> bool {
+    if is_full_circle(sector_width) {
+        return true;
+    }
+    let relative = (angle - sector_start).rem_euclid(TAU);
+    relative <= sector_width + margin || relative >= TAU - margin
+}
+
+fn find_sibling_ring_segment(
+    scene: &DragScene,
+    items: &[NodeId],
+    current: &RingGeometry,
+    candidate: Point,
+) -> Option<NodeId> {
+    let capture_boundary = scene.metrics.capture_boundary();
+    let mut best: Option<(f64, NodeId)> = None;
+    for (&folder, ring) in &scene.rings {
+        if folder == current.folder {
+            continue;
+        }
+        if (ring.center.x - current.center.x).abs() > 1e-6
+            || (ring.center.y - current.center.y).abs() > 1e-6
+            || (ring.radius - current.radius).abs() > 1e-6
+        {
+            continue;
+        }
+        if items
+            .iter()
+            .any(|&item| scene.is_same_or_descendant_of(folder, item))
+        {
+            continue;
+        }
+        let angle = angle_around(ring.center, candidate, ring.reference_angle);
+        if !angle_within_sector(angle, ring.sector_start, ring.sector_width) {
+            continue;
+        }
+        if radial_band_offset(candidate, ring.center, ring.radius) >= capture_boundary {
+            continue;
+        }
+        let center_angle = ring.sector_start + ring.sector_width / 2.0;
+        let angular_offset = angular_distance(angle, center_angle);
+        let replace = match best {
+            None => true,
+            Some((best_angular, best_folder)) => {
+                angular_offset < best_angular - 1e-12
+                    || ((angular_offset - best_angular).abs() <= 1e-12 && folder < best_folder)
+            }
+        };
+        if replace {
+            best = Some((angular_offset, folder));
+        }
+    }
+    best.map(|(_, folder)| folder)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1502,13 +1657,13 @@ mod tests {
         let mut controller = InteractionController::new();
         controller.press(&scene, Some(a), center, false);
 
-        controller.motion(&scene, polar(ring.center, ring.radius, 130.0));
+        controller.motion(&scene, polar(ring.center, ring.radius, 125.0));
         assert_eq!(controller.preview_order(folder).unwrap(), &[a, b, c]);
-        controller.motion(&scene, polar(ring.center, ring.radius, 140.0));
+        controller.motion(&scene, polar(ring.center, ring.radius, 132.0));
         assert_eq!(controller.preview_order(folder).unwrap(), &[b, a, c]);
-        controller.motion(&scene, polar(ring.center, ring.radius, 110.0));
+        controller.motion(&scene, polar(ring.center, ring.radius, 115.0));
         assert_eq!(controller.preview_order(folder).unwrap(), &[b, a, c]);
-        controller.motion(&scene, polar(ring.center, ring.radius, 100.0));
+        controller.motion(&scene, polar(ring.center, ring.radius, 105.0));
         assert_eq!(controller.preview_order(folder).unwrap(), &[a, b, c]);
     }
 
@@ -1718,8 +1873,8 @@ mod tests {
         tree.set_anchor(source, Point::new(0.0, -900.0)).unwrap();
         let scene = scene_for(&tree);
         let top_ring = scene.ring(top).unwrap().clone();
-        assert_close(top_ring.sector_start, 5.0 * std::f64::consts::PI / 4.0);
-        assert_close(top_ring.sector_width, std::f64::consts::PI / 2.0);
+        assert_close(top_ring.sector_start, std::f64::consts::PI);
+        assert_close(top_ring.sector_width, std::f64::consts::PI);
         let source_center = scene.node_center(source).unwrap();
         let mut controller = InteractionController::new();
         controller.press(&scene, Some(source), source_center, false);
@@ -1740,6 +1895,41 @@ mod tests {
         outside_controller.motion(&scene, outside_sector);
         let outside_drag = outside_controller.active_drag().unwrap();
         assert_ne!(outside_drag.target().folder(), Some(top));
+    }
+
+    #[test]
+    fn captured_drag_crosses_between_sibling_segments_on_same_ring() {
+        let mut tree = WorkspaceTree::new();
+        let root = add_folder(&mut tree, "root", None);
+        tree.set_anchor(root, Point::new(0.0, 0.0)).unwrap();
+        tree.set_expanded(root, true).unwrap();
+        let alpha = add_folder(&mut tree, "alpha", Some(root));
+        let beta = add_folder(&mut tree, "beta", Some(root));
+        tree.set_expanded(alpha, true).unwrap();
+        tree.set_expanded(beta, true).unwrap();
+        let a = add_file(&mut tree, "a.txt", Some(alpha));
+        add_file(&mut tree, "b.txt", Some(beta));
+        let scene = scene_for(&tree);
+        let alpha_ring = scene.ring(alpha).unwrap().clone();
+        let beta_ring = scene.ring(beta).unwrap().clone();
+        assert_eq!(alpha_ring.center, beta_ring.center);
+        assert_close(alpha_ring.radius, beta_ring.radius);
+        let a_center = scene.node_center(a).unwrap();
+        let beta_angle = beta_ring.sector_start + beta_ring.sector_width / 2.0;
+        let target_point = polar(beta_ring.center, beta_ring.radius, beta_angle.to_degrees());
+        let mut controller = InteractionController::new();
+        controller.press(&scene, Some(a), a_center, false);
+        controller.motion(&scene, target_point);
+        let drag = controller.active_drag().unwrap();
+        assert_eq!(drag.mode(), DragMode::Captured { folder: beta });
+        assert_eq!(drag.target().folder(), Some(beta));
+        let release = controller.release(&scene, target_point);
+        let PointerRelease::Dropped(outcome) = release else {
+            panic!("expected dropped outcome");
+        };
+        assert_eq!(outcome.target.folder(), Some(beta));
+        assert_eq!(outcome.orders.get(&alpha), Some(&Vec::new()));
+        assert!(outcome.orders.get(&beta).unwrap().contains(&a));
     }
 
     #[test]
@@ -1848,21 +2038,13 @@ mod tests {
         controller.motion(&scene, inner_center);
         let drag = controller.active_drag().unwrap();
         assert_eq!(drag.mode(), DragMode::Free);
-        assert_eq!(
-            drag.refusal(),
-            Some(DropRefusal {
-                moved: outer,
-                target_folder: inner
-            })
-        );
+        assert_eq!(drag.refusal(), None);
+        assert_eq!(drag.target(), DropTarget::Free);
         let release = controller.release(&scene, inner_center);
-        assert_eq!(
-            release,
-            PointerRelease::Refused(DropRefusal {
-                moved: outer,
-                target_folder: inner
-            })
-        );
+        let PointerRelease::Dropped(outcome) = release else {
+            panic!("expected dropped outcome");
+        };
+        assert_eq!(outcome.target, DropTarget::Free);
 
         let outer_ring = scene.ring(outer).unwrap().clone();
         let mut ring_controller = InteractionController::new();
@@ -1870,13 +2052,9 @@ mod tests {
         let on_own_ring = polar(outer_ring.center, outer_ring.radius, 0.0);
         ring_controller.motion(&scene, on_own_ring);
         let drag = ring_controller.active_drag().unwrap();
-        assert_eq!(
-            drag.refusal(),
-            Some(DropRefusal {
-                moved: outer,
-                target_folder: outer
-            })
-        );
+        assert_eq!(drag.mode(), DragMode::Free);
+        assert_eq!(drag.refusal(), None);
+        assert_eq!(drag.target(), DropTarget::Free);
     }
 
     #[test]
@@ -1938,7 +2116,7 @@ mod tests {
         controller.press(&scene, Some(b), b_center, false);
         assert!(controller.selection().is_selected(c));
 
-        controller.motion(&scene, polar(ring.center, ring.radius, 190.0));
+        controller.motion(&scene, polar(ring.center, ring.radius, 185.0));
         assert_eq!(controller.preview_order(folder).unwrap(), &[a, b, c, d]);
         controller.motion(&scene, polar(ring.center, ring.radius, 200.0));
         assert_eq!(controller.preview_order(folder).unwrap(), &[a, d, b, c]);
@@ -2061,9 +2239,9 @@ mod tests {
         assert_eq!(ring.center, root_center);
         assert_ne!(ring.center, nested_center);
         assert_eq!(Some(ring.radius), layout.ring_radius(nested));
-        assert_close(ring.reference_angle, std::f64::consts::PI / 2.0);
-        assert_close(ring.sector_start, std::f64::consts::PI / 2.0);
-        assert_close(ring.sector_width, std::f64::consts::PI / 2.0);
+        assert_close(ring.reference_angle, 0.0);
+        assert_close(ring.sector_start, 0.0);
+        assert_close(ring.sector_width, 3.0 * std::f64::consts::PI / 2.0);
         assert_eq!(ring.children, vec![a, b]);
 
         let a_center = scene.node_center(a).unwrap();
@@ -2073,13 +2251,13 @@ mod tests {
         assert!(
             crate::core::geometry::angular_distance(
                 angle_from(root_center, a_center),
-                5.0 * std::f64::consts::PI / 8.0
+                3.0 * std::f64::consts::PI / 8.0
             ) < 1e-7
         );
         assert!(
             crate::core::geometry::angular_distance(
                 angle_from(root_center, b_center),
-                7.0 * std::f64::consts::PI / 8.0
+                9.0 * std::f64::consts::PI / 8.0
             ) < 1e-7
         );
 
@@ -2093,7 +2271,7 @@ mod tests {
         assert!(
             crate::core::geometry::angular_distance(
                 angle_from(root_center, preview),
-                7.0 * std::f64::consts::PI / 8.0
+                9.0 * std::f64::consts::PI / 8.0
             ) < 1e-7
         );
         controller.motion(&scene, polar(ring.center, ring.radius, 70.0));

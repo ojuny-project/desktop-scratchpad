@@ -19,6 +19,7 @@ const TRASH_INFO_HEADER: &str = "[Trash Info]";
 const TRASH_INFO_SUFFIX: &str = ".trashinfo";
 const DELETION_TIME_TOLERANCE_SECONDS: i64 = 2;
 const INFO_FILE_MODE: u32 = 0o600;
+pub const SESSION_TRASH_DIR_NAME: &str = ".desktop-scratchpad-trash";
 
 unsafe extern "C" {
     fn geteuid() -> u32;
@@ -366,6 +367,7 @@ impl From<TrashError> for JobError {
 #[derive(Clone, Debug)]
 pub struct TrashAdapter {
     home_trash_dir: PathBuf,
+    fallback_trash_dir: Option<PathBuf>,
 }
 
 impl Default for TrashAdapter {
@@ -378,11 +380,23 @@ impl TrashAdapter {
     pub fn new() -> Self {
         Self {
             home_trash_dir: glib::user_data_dir().join("Trash"),
+            fallback_trash_dir: None,
+        }
+    }
+
+    pub fn new_with_fallback(fallback_trash_dir: impl Into<PathBuf>) -> Self {
+        Self {
+            home_trash_dir: glib::user_data_dir().join("Trash"),
+            fallback_trash_dir: Some(fallback_trash_dir.into()),
         }
     }
 
     pub fn home_trash_dir(&self) -> &Path {
         &self.home_trash_dir
+    }
+
+    pub fn fallback_trash_dir(&self) -> Option<&Path> {
+        self.fallback_trash_dir.as_deref()
     }
 
     pub fn snapshot(&self, paths: &[PathBuf]) -> Result<TrashSnapshot, TrashError> {
@@ -423,19 +437,7 @@ impl TrashAdapter {
         let operation = (|| -> Result<(), TrashError> {
             for path in paths {
                 check_cancel(cancellation)?;
-                let cancellable = gio_cancellable(cancellation);
-                gio::File::for_path(path)
-                    .trash(Some(&cancellable))
-                    .map_err(|error| {
-                        if is_cancelled_error(&error) || cancellation.is_cancelled() {
-                            TrashError::Cancelled
-                        } else {
-                            TrashError::TrashFailed {
-                                path: path.clone(),
-                                message: error.to_string(),
-                            }
-                        }
-                    })?;
+                self.trash_single(path, cancellation)?;
                 trashed_paths.push(path.clone());
             }
             Ok(())
@@ -556,8 +558,103 @@ impl TrashAdapter {
         self.restore_entries(&handles, cancellation)
     }
 
+    fn trash_single(
+        &self,
+        path: &Path,
+        cancellation: &CancellationToken,
+    ) -> Result<(), TrashError> {
+        check_cancel(cancellation)?;
+        let cancellable = gio_cancellable(cancellation);
+        match gio::File::for_path(path).trash(Some(&cancellable)) {
+            Ok(()) => Ok(()),
+            Err(error) if is_cancelled_error(&error) || cancellation.is_cancelled() => {
+                Err(TrashError::Cancelled)
+            }
+            Err(error) => {
+                if let Some(fallback_root) = self.fallback_trash_dir.as_deref() {
+                    self.trash_into_fallback(path, fallback_root, cancellation)
+                        .map_err(|fallback_error| TrashError::TrashFailed {
+                            path: path.to_path_buf(),
+                            message: format!(
+                                "{error}; session trash fallback failed: {fallback_error}"
+                            ),
+                        })
+                } else {
+                    Err(TrashError::TrashFailed {
+                        path: path.to_path_buf(),
+                        message: error.to_string(),
+                    })
+                }
+            }
+        }
+    }
+
+    fn trash_into_fallback(
+        &self,
+        path: &Path,
+        trash_dir: &Path,
+        cancellation: &CancellationToken,
+    ) -> Result<(), String> {
+        check_cancel(cancellation).map_err(|error| error.to_string())?;
+        let files_dir = trash_dir.join("files");
+        let info_dir = trash_dir.join("info");
+        fs::create_dir_all(&files_dir).map_err(|error| error.to_string())?;
+        fs::create_dir_all(&info_dir).map_err(|error| error.to_string())?;
+        let base_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("trashed-entry");
+        let encoded = glib::uri_escape_string(path.to_string_lossy().as_ref(), Some("/"), true);
+        let deletion_date = current_deletion_date();
+        let contents =
+            format!("{TRASH_INFO_HEADER}\nPath={encoded}\nDeletionDate={deletion_date}\n");
+        for attempt in 0..10_000usize {
+            check_cancel(cancellation).map_err(|error| error.to_string())?;
+            let candidate = if attempt == 0 {
+                base_name.to_string()
+            } else {
+                format!("{base_name}.{attempt}")
+            };
+            let trash_path = files_dir.join(&candidate);
+            let info_path = info_dir.join(format!("{candidate}{TRASH_INFO_SUFFIX}"));
+            if trash_path.exists() || info_path.exists() {
+                continue;
+            }
+            let mut info_file = match OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(INFO_FILE_MODE)
+                .open(&info_path)
+            {
+                Ok(file) => file,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error.to_string()),
+            };
+            if let Err(error) = info_file.write_all(contents.as_bytes()) {
+                let _ = fs::remove_file(&info_path);
+                return Err(error.to_string());
+            }
+            drop(info_file);
+            let cancellable = gio_cancellable(cancellation);
+            match gio_move(path, &trash_path, Some(&cancellable)) {
+                Ok(()) => return Ok(()),
+                Err(error) => {
+                    let _ = fs::remove_file(&info_path);
+                    if is_cancelled_error(&error) || cancellation.is_cancelled() {
+                        return Err(TrashError::Cancelled.to_string());
+                    }
+                    return Err(error.to_string());
+                }
+            }
+        }
+        Err("could not find an unused session trash name".to_string())
+    }
+
     fn candidate_trash_dirs(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
         let mut directories = vec![self.home_trash_dir.clone()];
+        if let Some(fallback) = &self.fallback_trash_dir {
+            directories.push(fallback.clone());
+        }
         let uid = unsafe { geteuid() };
         for path in paths {
             if !path.is_absolute() {
@@ -1115,6 +1212,13 @@ fn deletion_time_matches(
     Ok(deletion_seconds >= lower && deletion_seconds <= upper)
 }
 
+fn current_deletion_date() -> String {
+    glib::DateTime::now_local()
+        .and_then(|date| date.format("%Y-%m-%dT%H:%M:%S"))
+        .map(|value| value.to_string())
+        .unwrap_or_else(|_| "1970-01-01T00:00:00".to_string())
+}
+
 fn unix_seconds(time: SystemTime) -> i64 {
     match time.duration_since(UNIX_EPOCH) {
         Ok(duration) => duration.as_secs() as i64,
@@ -1351,6 +1455,29 @@ mod tests {
             .iter()
             .map(|entry| entry.handle().expect("entry should be restorable"))
             .collect()
+    }
+
+    #[test]
+    fn fallback_session_trash_moves_identifies_and_restores_entries() {
+        let env = TrashTestEnv::new();
+        let fallback = env.root.join("session-trash");
+        let adapter = TrashAdapter::new_with_fallback(&fallback);
+        let file = env.write_file("fallback/report.txt", b"report body");
+        let token = CancellationToken::new();
+        let snapshot = adapter.snapshot(std::slice::from_ref(&file)).unwrap();
+        let started = SystemTime::now();
+        adapter
+            .trash_into_fallback(&file, &fallback, &token)
+            .unwrap();
+        let finished = SystemTime::now();
+        assert!(!file.exists());
+        let entries = adapter.identify_new_entries(&snapshot, &[file.clone()], started, finished);
+        assert_eq!(entries.len(), 1);
+        assert!(entries[0].restorable);
+        assert_eq!(entries[0].identification, TrashIdentification::Identified);
+        let handle = entries[0].handle().unwrap();
+        adapter.restore_entry(&handle, &token).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"report body");
     }
 
     #[test]

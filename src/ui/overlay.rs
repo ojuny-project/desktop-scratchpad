@@ -25,6 +25,10 @@ pub fn show_error_dialog(parent: &impl IsA<gtk::Window>, heading: &str, body: &s
     dialog.present();
 }
 
+pub fn show_properties_dialog(parent: &impl IsA<gtk::Window>, body: &str) {
+    show_error_dialog(parent, "Properties", body);
+}
+
 pub fn show_operation_error(parent: &impl IsA<gtk::Window>, operation: &str, message: &str) {
     show_error_dialog(
         parent,

@@ -8,9 +8,9 @@ pub struct NodeMetrics {
 
 impl NodeMetrics {
     pub const CLEARANCE_RATIO: f64 = 0.25;
-    pub const BAND_PADDING_RATIO: f64 = 0.45;
-    pub const HYSTERESIS_MARGIN_RATIO: f64 = 0.15;
-    pub const ANGULAR_MARGIN_RATIO: f64 = 0.15;
+    pub const BAND_HALF_HEIGHT_RATIO: f64 = 0.6;
+    pub const HYSTERESIS_MARGIN_RATIO: f64 = 0.1;
+    pub const ANGULAR_MARGIN_RATIO: f64 = 0.08;
 
     pub fn from_theme(icon_size: f64, label_width: f64, label_height: f64, padding: f64) -> Self {
         let icon_size = icon_size.max(0.0);
@@ -56,16 +56,16 @@ impl NodeMetrics {
         Disc::new(center, self.radius())
     }
 
-    pub fn band_padding(&self) -> f64 {
-        self.radius() * Self::BAND_PADDING_RATIO
-    }
-
     pub fn band_half_width(&self) -> f64 {
-        self.radius() + self.band_padding()
+        (self.footprint_height * Self::BAND_HALF_HEIGHT_RATIO).max(self.footprint_width * 0.25)
     }
 
     pub fn hysteresis_margin(&self) -> f64 {
-        self.radius() * Self::HYSTERESIS_MARGIN_RATIO
+        self.band_half_width() * Self::HYSTERESIS_MARGIN_RATIO
+    }
+
+    pub fn ring_min_separation(&self) -> f64 {
+        (2.0 * self.escape_boundary()).max(self.footprint_height + self.clearance())
     }
 
     pub fn capture_boundary(&self) -> f64 {

@@ -36,7 +36,7 @@ use crate::fs::jobs::{
 };
 use crate::fs::launch;
 use crate::fs::transfer::{CollisionKind, CollisionReport, TransferEngine};
-use crate::fs::trash::TrashAdapter;
+use crate::fs::trash::{TrashAdapter, SESSION_TRASH_DIR_NAME};
 use crate::fs::watch::{
     reconcile_scan_result, ScanGeneration, ScanRequest, WatcherConfig, WatcherMessage,
     WorkspaceWatcher,
@@ -82,6 +82,10 @@ struct StartupResources {
     results_rx: Receiver<JobResult>,
 }
 
+fn session_trash_dir_name() -> &'static str {
+    SESSION_TRASH_DIR_NAME
+}
+
 fn cleanup_after_failed_startup(root: &Path) {
     if let Err(error) = cleanup_workspace(root) {
         eprintln!("desktop-scratchpad: {error}");
@@ -102,7 +106,7 @@ fn load_startup() -> Result<StartupResources, String> {
             return Err(error.to_string());
         }
     };
-    let trash = TrashAdapter::new();
+    let trash = TrashAdapter::new_with_fallback(workspace_root.join(session_trash_dir_name()));
     let executor = AppExecutor {
         engine: engine.clone(),
         trash: trash.clone(),
@@ -818,6 +822,12 @@ impl AppState {
             let enabled = match name.as_str() {
                 "ctx-recenter" => true,
                 "ctx-open" => !busy && context_node.is_some(),
+                "ctx-open-folder" => {
+                    !busy
+                        && context_node_data.is_some_and(|node| node.is_folder())
+                        && context_node.is_some()
+                }
+                "ctx-properties" => !busy && context_node.is_some(),
                 "ctx-expand" => !busy && context_node_data.is_some_and(|node| node.is_folder()),
                 "ctx-new-folder-inside" | "ctx-paste-into" => {
                     !busy && folder_override.is_some() && self.inline.is_none()
@@ -2741,6 +2751,65 @@ impl AppState {
         }
     }
 
+    fn trigger_open_folder(&mut self, node: NodeId) {
+        let Some(data) = self.tree.node(node) else {
+            return;
+        };
+        if !data.is_folder() {
+            return;
+        }
+        let Some(relative) = self.tree.path_of(node).map(str::to_string) else {
+            return;
+        };
+        if let Err(error) = launch::launch_workspace_folder(&self.workspace_root, &relative) {
+            self.show_operation_error("Open in File Browser", &error.to_string());
+        }
+    }
+
+    fn trigger_properties(&mut self, node: NodeId) {
+        let Some(data) = self.tree.node(node) else {
+            return;
+        };
+        let name = data.name.clone();
+        let kind = if data.is_folder() { "Folder" } else { "File" };
+        let relative = data.relative_path.clone();
+        let absolute = self
+            .absolute_path(node)
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|| "Unavailable".to_string());
+        let mut lines = vec![
+            format!("Name: {name}"),
+            format!("Kind: {kind}"),
+            format!("Workspace path: {relative}"),
+            format!("Location: {absolute}"),
+        ];
+        if let Some(path) = self.absolute_path(node) {
+            if let Ok(metadata) = std::fs::metadata(&path) {
+                if metadata.is_file() {
+                    lines.push(format!("Size: {} bytes", metadata.len()));
+                } else if metadata.is_dir() {
+                    let count = std::fs::read_dir(&path)
+                        .map(|entries| entries.count())
+                        .unwrap_or(0);
+                    lines.push(format!("Direct entries: {count}"));
+                }
+                if let Ok(modified) = metadata.modified() {
+                    if let Ok(duration) = modified.duration_since(std::time::UNIX_EPOCH) {
+                        if let Some(date) =
+                            glib::DateTime::from_unix_local(duration.as_secs() as i64).ok()
+                        {
+                            if let Ok(formatted) = date.format("%Y-%m-%d %H:%M:%S") {
+                                lines.push(format!("Modified: {formatted}"));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let body = lines.join("\n");
+        overlay::show_properties_dialog(self.window.window(), &body);
+    }
+
     fn toggle_folder(&mut self, node: NodeId) {
         if self.tree.toggle_expanded(node).is_ok() {
             self.recompute_and_refresh();
@@ -3258,6 +3327,7 @@ impl AppState {
         if data.is_folder() {
             let expand_label = if data.expanded { "Collapse" } else { "Expand" };
             menu.append(Some(expand_label), Some("win.ctx-expand"));
+            menu.append(Some("Open in File Browser"), Some("win.ctx-open-folder"));
             menu.append(Some("New Folder Inside"), Some("win.ctx-new-folder-inside"));
             menu.append(Some("Paste Into Folder"), Some("win.ctx-paste-into"));
         } else {
@@ -3290,6 +3360,7 @@ impl AppState {
         if has_parent {
             menu.append(Some("Move to Root"), Some("win.ctx-move-root"));
         }
+        menu.append(Some("Properties"), Some("win.ctx-properties"));
         menu
     }
 
@@ -3808,6 +3879,22 @@ fn install_context_actions(app: &Rc<RefCell<AppState>>) {
             Box::new(|state| {
                 if let Some(node) = state.context.node {
                     state.trigger_open_node(node);
+                }
+            }),
+        ),
+        (
+            "ctx-open-folder",
+            Box::new(|state| {
+                if let Some(node) = state.context.node {
+                    state.trigger_open_folder(node);
+                }
+            }),
+        ),
+        (
+            "ctx-properties",
+            Box::new(|state| {
+                if let Some(node) = state.context.node {
+                    state.trigger_properties(node);
                 }
             }),
         ),

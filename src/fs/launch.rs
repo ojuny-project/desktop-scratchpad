@@ -17,6 +17,7 @@ pub enum LaunchError {
     },
     MissingFile(PathBuf),
     NotAFile(PathBuf),
+    NotADirectory(PathBuf),
     MetadataFailed {
         path: PathBuf,
         message: String,
@@ -49,6 +50,9 @@ impl fmt::Display for LaunchError {
             }
             Self::NotAFile(path) => {
                 write!(formatter, "path is not a file: {}", path.display())
+            }
+            Self::NotADirectory(path) => {
+                write!(formatter, "path is not a directory: {}", path.display())
             }
             Self::MetadataFailed { path, message } => write!(
                 formatter,
@@ -118,6 +122,38 @@ pub fn launch_workspace_file(
     };
     if !metadata.file_type().is_file() {
         return Err(LaunchError::NotAFile(target));
+    }
+    let uri = file_uri_for_path(&target)?;
+    launch_uri(&uri)
+}
+
+pub fn launch_workspace_folder(
+    workspace_root: &Path,
+    relative_path: &str,
+) -> Result<(), LaunchError> {
+    if !workspace_root.is_absolute() {
+        return Err(LaunchError::NotAbsolute(workspace_root.to_path_buf()));
+    }
+    let target = resolve_within_root(workspace_root, relative_path).map_err(|cause| {
+        LaunchError::InvalidRelativePath {
+            relative_path: relative_path.to_string(),
+            cause,
+        }
+    })?;
+    let metadata = match std::fs::symlink_metadata(&target) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Err(LaunchError::MissingFile(target));
+        }
+        Err(error) => {
+            return Err(LaunchError::MetadataFailed {
+                path: target,
+                message: error.to_string(),
+            });
+        }
+    };
+    if !metadata.is_dir() {
+        return Err(LaunchError::NotADirectory(target));
     }
     let uri = file_uri_for_path(&target)?;
     launch_uri(&uri)
@@ -230,6 +266,21 @@ mod tests {
         assert!(matches!(
             workspace_file_uri(Path::new("relative"), "file.txt"),
             Err(LaunchError::NotAbsolute(_))
+        ));
+    }
+
+    #[test]
+    fn launch_workspace_folder_rejects_missing_and_non_folder_targets() {
+        let fixture = TempFixture::new("launch-folder-errors");
+        let file = fixture.path().join("plain.txt");
+        fs::write(&file, b"content").unwrap();
+        assert!(matches!(
+            launch_workspace_folder(fixture.path(), "plain.txt"),
+            Err(LaunchError::NotADirectory(_))
+        ));
+        assert!(matches!(
+            launch_workspace_folder(fixture.path(), "missing"),
+            Err(LaunchError::MissingFile(_))
         ));
     }
 

@@ -158,6 +158,14 @@ impl CanvasMetrics {
         self.node.footprint_rect(center)
     }
 
+    pub fn content_rect(&self, center: Point, label_width: f64) -> Rect {
+        let width = (self.icon_size.max(label_width) + 2.0 * self.padding)
+            .min(self.node.footprint_width)
+            .max(1.0);
+        let height = (self.node.footprint_height - self.padding).max(1.0);
+        Rect::from_center_size(center, width, height)
+    }
+
     pub fn icon_rect(&self, center: Point) -> Rect {
         let top = center.y - self.node.footprint_height / 2.0 + self.padding;
         Rect::from_center_size(
@@ -378,6 +386,32 @@ pub fn hit_test_scene(scene: &CanvasScene, metrics: &NodeMetrics, point: Point) 
             return CanvasHit::ExpandControl(id);
         }
         if metrics.footprint_rect(center).contains(point) {
+            return CanvasHit::Node(id);
+        }
+    }
+    CanvasHit::Empty
+}
+
+fn hit_test_scene_with_label_widths(
+    scene: &CanvasScene,
+    metrics: &CanvasMetrics,
+    point: Point,
+    label_width: impl Fn(&CanvasNode, f64) -> f64,
+) -> CanvasHit {
+    let order = scene.paint_order();
+    for id in order.into_iter().rev() {
+        let Some(node) = scene.node(id) else {
+            continue;
+        };
+        let center = scene.effective_center(id).unwrap_or(node.center);
+        if node.kind == NodeKind::Folder
+            && node.has_children
+            && expand_control_bounds(&metrics.node, center).contains(point)
+        {
+            return CanvasHit::ExpandControl(id);
+        }
+        let label_width = label_width(node, metrics.label_width);
+        if metrics.content_rect(center, label_width).contains(point) {
             return CanvasHit::Node(id);
         }
     }
@@ -848,23 +882,36 @@ impl Canvas {
     pub fn hit_test_screen(&self, screen: Point) -> CanvasHit {
         let state = self.imp().state.borrow();
         let canvas_point = state.view.screen_to_canvas(screen);
-        hit_test_scene(&state.scene, &state.metrics.node, canvas_point)
+        hit_test_scene_with_label_widths(
+            &state.scene,
+            &state.metrics,
+            canvas_point,
+            |node, max_width| self.measured_label_width(&node.name, max_width),
+        )
     }
 
     pub fn hit_test_canvas(&self, point: Point) -> CanvasHit {
         let state = self.imp().state.borrow();
-        hit_test_scene(&state.scene, &state.metrics.node, point)
+        hit_test_scene_with_label_widths(&state.scene, &state.metrics, point, |node, max_width| {
+            self.measured_label_width(&node.name, max_width)
+        })
+    }
+
+    fn measured_label_width(&self, text: &str, max_width: f64) -> f64 {
+        let layout = self.create_pango_layout(Some(text));
+        let (width, _) = layout.pixel_size();
+        (width as f64).min(max_width)
     }
 
     pub fn refresh_theme_metrics(&self) -> bool {
         let heading = self.create_pango_layout(Some("Ag"));
         let (_, label_height) = heading.pixel_size();
-        let sample = self.create_pango_layout(Some("MMMMMMMMMMMMMMMM"));
+        let sample = self.create_pango_layout(Some("MMMMMMMMMM"));
         let (label_width, _) = sample.pixel_size();
         let height = (label_height.max(12)) as f64;
-        let width = (label_width.max(80)) as f64;
-        let icon_size = (height * 2.2).max(24.0);
-        let padding = (height * 0.4).max(4.0);
+        let width = (label_width.max(72)) as f64;
+        let icon_size = (height * 1.9).max(24.0);
+        let padding = (height * 0.25).max(3.0);
         let metrics = CanvasMetrics::from_parts(icon_size, width, height, padding);
         let changed = {
             let mut state = self.imp().state.borrow_mut();
@@ -1236,24 +1283,59 @@ fn draw_guides_and_connectors(
 
     for ring in &scene.rings {
         let center = scene.effective_center(ring.root).unwrap_or(ring.center);
+        let active = drag.is_some_and(|drag| drag.refused_folder == Some(ring.folder));
         let strong = drag.is_some_and(|drag| {
             drag.captured_folder == Some(ring.folder) || drag.target_folder == Some(ring.folder)
         });
-        let color = if strong {
+        let color = if active {
+            colors.error.with_alpha(0.75)
+        } else if strong {
             colors.accent.with_alpha(0.55)
         } else {
             colors.border.with_alpha(0.35)
         };
+        let radius = ring.radius.max(0.0);
+        let full_circle = ring.sector_width >= TAU - 1e-9;
+        let gap_angle = if full_circle {
+            0.0
+        } else {
+            let pixel_gap = 7.0 / radius.max(1.0);
+            pixel_gap.min(ring.sector_width * 0.2)
+        };
         set_source(cr, &color);
-        cr.set_line_width(if strong { 2.5 } else { 1.0 });
-        cr.arc(
-            center.x,
-            center.y,
-            ring.radius.max(0.0),
-            ring.reference_angle,
-            ring.reference_angle + ring.sector_width.min(TAU),
-        );
+        cr.set_line_width(if strong || active { 2.5 } else { 1.0 });
+        if full_circle {
+            cr.arc(center.x, center.y, radius, 0.0, TAU);
+        } else {
+            cr.arc(
+                center.x,
+                center.y,
+                radius,
+                ring.reference_angle + gap_angle / 2.0,
+                ring.reference_angle + ring.sector_width.min(TAU) - gap_angle / 2.0,
+            );
+        }
         let _ = cr.stroke();
+        if !full_circle {
+            let tick = 7.0;
+            let inner = (radius - tick).max(0.0);
+            let outer = radius + tick;
+            cr.set_line_width(if strong || active { 2.0 } else { 1.2 });
+            for boundary in [
+                ring.reference_angle,
+                ring.reference_angle + ring.sector_width.min(TAU),
+            ] {
+                cr.move_to(
+                    center.x + inner * boundary.cos(),
+                    center.y + inner * boundary.sin(),
+                );
+                cr.line_to(
+                    center.x + outer * boundary.cos(),
+                    center.y + outer * boundary.sin(),
+                );
+            }
+            let _ = cr.stroke();
+        }
     }
 
     for node in &scene.nodes {
@@ -1580,6 +1662,32 @@ mod tests {
         assert_eq!(
             paint_order(&nodes, &selected, &dragged),
             vec![NodeId::new(3), NodeId::new(1), NodeId::new(2)]
+        );
+    }
+
+    #[test]
+    fn hit_testing_uses_content_bounds_instead_of_full_footprint() {
+        let mut tree = WorkspaceTree::new();
+        let file = add_file(&mut tree, "x", None);
+        tree.set_anchor(file, Point::new(0.0, 0.0)).unwrap();
+        let node_metrics = NodeMetrics::from_footprint(80.0, 60.0);
+        let layout = layout_tree(&tree, &node_metrics);
+        let scene = CanvasScene::from_layout(&tree, &layout);
+        let metrics = CanvasMetrics::from_parts(32.0, 96.0, 18.0, 4.0);
+        let center = Point::new(0.0, 0.0);
+        let outside_content = Point::new(metrics.node.footprint_width * 0.45, 0.0);
+        assert!(metrics
+            .node
+            .footprint_rect(center)
+            .contains(outside_content));
+        assert!(!metrics.content_rect(center, 16.0).contains(outside_content));
+        assert_eq!(
+            hit_test_scene_with_label_widths(&scene, &metrics, outside_content, |_, _| 16.0),
+            CanvasHit::Empty
+        );
+        assert_eq!(
+            hit_test_scene_with_label_widths(&scene, &metrics, center, |_, _| 16.0),
+            CanvasHit::Node(file)
         );
     }
 

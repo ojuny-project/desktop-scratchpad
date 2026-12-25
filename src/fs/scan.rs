@@ -13,6 +13,7 @@ use crate::core::tree::{
 use crate::fs::jobs::{
     CancellationToken, EntryKind as JobEntryKind, ScanResult, ScannedEntry as JobScannedEntry,
 };
+use crate::fs::trash::SESSION_TRASH_DIR_NAME;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FileIdentity {
@@ -418,6 +419,9 @@ fn scan_directory(
     for child in children {
         check_cancelled(cancellation)?;
         let file_name = child.file_name();
+        if relative_dir.is_empty() && file_name == OsStr::new(SESSION_TRASH_DIR_NAME) {
+            continue;
+        }
         let child_path = child.path();
         let metadata = match fs::symlink_metadata(&child_path) {
             Ok(metadata) => metadata,
