@@ -2795,8 +2795,8 @@ impl AppState {
                 }
                 if let Ok(modified) = metadata.modified() {
                     if let Ok(duration) = modified.duration_since(std::time::UNIX_EPOCH) {
-                        if let Some(date) =
-                            glib::DateTime::from_unix_local(duration.as_secs() as i64).ok()
+                        if let Ok(date) =
+                            glib::DateTime::from_unix_local(duration.as_secs() as i64)
                         {
                             if let Ok(formatted) = date.format("%Y-%m-%d %H:%M:%S") {
                                 lines.push(format!("Modified: {formatted}"));

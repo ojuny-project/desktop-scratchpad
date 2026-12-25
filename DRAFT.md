@@ -13,7 +13,7 @@ The application is intended to run inside an ojuny scratchpad. The scratchpad wr
 - Each launch creates a fresh, empty temporary directory. The application owns that directory for its lifetime.
 - Every file and folder node on the canvas corresponds to a real entry inside the temporary directory. Creating, deleting, moving, renaming, copying, importing, and reparenting change that tree immediately.
 - Grid positions, anchors, expansion state, child order, selection, pan offset, and clipboard state exist only in memory for the current process.
-- No layout or metadata files are written into the workspace directory.
+- No layout or metadata files are written into the workspace directory. When the system trash refuses workspace files (for example on an internal or temporary mount), the application uses a reserved hidden session-trash directory inside the temporary workspace. That directory is excluded from the tree, scanning, and saving, and disappears when the workspace is destroyed.
 - Closing the application destroys the temporary workspace. A new launch starts empty and restores nothing.
 - The workspace is changed when file-tree structure or file contents differ from launch or from the last successful whole-tree save. Changes include internal file operations, edits made through opened applications, and changes made by other applications inside the temporary directory.
 - Panning, selecting, zooming, expanding or collapsing folders, reordering children, and moving top-level structures do not mark the workspace as changed. A successful Ctrl+S save clears the changed state. Copy Out does not.
@@ -21,7 +21,7 @@ The application is intended to run inside an ojuny scratchpad. The scratchpad wr
 ## Canvas, panning, and recentering
 
 - The canvas is a continuous plane with positive and negative coordinates in both directions. There is no grid, no grid background, no snapping, and no Alt placement override.
-- Nodes have fixed footprints covering their icon and label. At rest, node footprints do not overlap.
+- Nodes have fixed footprints covering their icon and label. At rest, node footprints do not overlap. Pointer hit testing uses the node's visible content bounds (icon and rendered label plus padding), not the full footprint rectangle.
 - Connections run from parent folders to their visible children and are drawn behind node footprints. Lines follow nodes continuously during movement.
 - Panning is available by dragging empty canvas with the primary button, dragging with the middle button, Space plus primary-button drag anywhere, and scrolling with the wheel or touchpad while Ctrl is not held. Pan offsets are never clamped.
 - Zoom is available with Ctrl plus wheel or touchpad scroll, touchpad pinch, Ctrl+plus, Ctrl+minus, Ctrl+0 to reset to 100%, and toolbar zoom controls.
@@ -43,9 +43,9 @@ The application is intended to run inside an ojuny scratchpad. The scratchpad wr
 - A structure uses concentric radial layers around its top-level root node. The root node is the center. Its visible children lie on the innermost ring around the root, not on a ring centered on each subfolder.
 - Every visible node at tree depth d from the structure root lies on concentric ring d at the same radius from the root. Deeper subfolders add larger rings around the same root.
 - The root's angular space is partitioned among direct children in child order by weight, where a child's weight grows with the number of visible nodes in its subtree. A folder's sector is subdivided the same way among its children on the next ring, so multiple expanded subfolders occupy separate radial segments of the same outer ring and one folder with many files claims a wider segment than small siblings.
-- A subfolder's sector starts at the width its equal share gives it, capped to a quarter circle (90 degrees) when its subtree is small, and grows dynamically toward a larger arc when its subtree contains many nodes. This keeps a sparse subfolder's ring to a short arc while preventing a dense subfolder from forcing an enormous ring radius.
-- Each child node sits at the middle angle of its sector. Ring radii are chosen using the axis-aligned footprint rectangle plus clearance, so adjacent nodes on one ring and nodes on neighboring rings never overlap while the next ring stays as close as the geometry allows.
-- Ring radii are not cumulative fixed diameter steps: each deeper ring is the smallest radius that keeps every footprint rectangle clear of nodes on the same ring and all earlier rings, with at least one clearance gap between rings.
+- A sole child folder's sector is capped to at least a quarter circle for sparse contents, then expands with its visible descendant count. With multiple siblings, their weighted shares use the whole parent sector, avoiding unused gaps that force rings to grow.
+- Each child node sits at the middle angle of its sector. Ring radii are chosen using the axis-aligned footprint rectangle plus clearance. Adjacent rings are separated by at least the larger of two interaction band widths and one footprint height plus clearance, while same-ring and cross-ring footprint rectangles remain clear.
+- Ring guides are drawn with visible gaps and radial tick marks at sector boundaries. The normals of rings at the same depth remain concentric around the structure root.
 - A structure with no expanded children contains only its root node. A collapsed folder and a file are leaves.
 - Child coordinates are never stored as free positions. Adding, removing, or reordering children recalculates sectors and ring radii, and all children animate to their new slots.
 - Expanding a folder calculates its concentric layout from the current child order and count. Collapsing and re-expanding recalculates the same layout rather than restoring earlier coordinates.
@@ -60,7 +60,7 @@ The application is intended to run inside an ojuny scratchpad. The scratchpad wr
 - When another structure's footprint grows into a structure, the whole affected structure is displaced along the shortest clear direction. Displacement chains move whole structures as needed.
 - Displacement never changes a structure's anchor. When the obstruction shrinks or disappears, the structure animates back to its anchor without continuing oscillation.
 - Structures move only in response to expansion, contraction, reflow, or dragging. There is no gravity, spring pull on idle structures, ambient drift, or automatic recentering.
-- Dragging a top-level structure takes it out of elastic displacement and puts it under the pointer. Other structures do not yield to a dragged item and remain in place. Releasing it establishes an adjusted clear position as its new anchor when it is not dropped into a folder.
+- Dragging a top-level structure takes it out of elastic displacement and puts it under the pointer. Other structures do not yield to a dragged item and remain in place. A dragged folder ignores its own descendant nodes and rings as capture or drop targets, so an expanded root can be moved without interacting with its contents. Releasing it establishes an adjusted clear position as its new anchor when it is not dropped into a folder.
 - Only folder expansion, contraction, and reflow push structures. Dragging an item never displaces other structures.
 - Expanding a folder pushes other structures outward to fit the new ring. Collapsing, removing a child, or dragging a child out of a ring shrinks the footprint and allows displaced structures to return elastically.
 - Transitions animate smoothly and settle deterministically. New interaction may interrupt an animation and recalculate the settled result.
@@ -78,6 +78,8 @@ The application is intended to run inside an ojuny scratchpad. The scratchpad wr
 - Clicking a node selects only that node. Ctrl-click toggles a node in the selection. Ctrl+A selects all visible nodes. Clicking empty canvas clears the selection.
 - Dragging an unselected node selects it before the drag begins. Dragging a selected node moves the whole selection.
 - Right-clicking a node opens its context menu. Right-clicking a selected node keeps the multi-selection. Right-clicking empty canvas opens the canvas context menu.
+- Folder context menus offer Open in File Browser. Every node context menu offers Properties, showing name, kind, workspace path, filesystem location, size or direct-entry count, and modification time when available.
+- Context actions close the popover before advancing focus so inline editors open after focus returns.
 - A multi-item drag follows the same membership, capture, extraction, and drop rules for its entries. Selected siblings from the same ring move as an ordered block.
 
 ## Ring capture, snapping, and free drag
@@ -141,9 +143,9 @@ With no current-directory view, keyboard commands target the focused node:
 
 - Delete is available through the Delete key and the context menu.
 - Deleting asks for confirmation. Deleting a non-empty folder confirms that its contents are included.
-- Delete moves selected entries and their descendants to the system trash instead of erasing them permanently.
-- If moving to the trash fails, the workspace tree remains unchanged and an error is shown.
-- Trashed entries remain in the system trash after the application closes and are not removed when the temporary workspace is destroyed.
+- Delete moves selected entries and their descendants to the system trash. When the platform refuses trash on an internal or temporary mount, Delete falls back to the workspace's reserved hidden session-trash directory so the files leave the tree immediately and remain restorable by Undo.
+- If both system trash and session-trash fallback fail, the workspace tree remains unchanged and an error is shown.
+- System-trashed entries remain in the system trash after the application closes. Session-trash fallback entries disappear with the temporary workspace when it closes.
 - Removing nodes updates or removes their lines, recalculates affected rings, and lets surrounding structures return elastically. Undo restores deleted structures to their previous anchors and child order.
 
 ### Copy, cut, and paste
@@ -180,6 +182,7 @@ With no current-directory view, keyboard commands target the focused node:
 
 - Double-clicking a file, pressing Enter on a selected file, or choosing Open launches it with the system default application.
 - Double-clicking a folder, pressing Enter on a selected folder, or using its expand control toggles expansion. Folders are not opened in an external file manager by this command.
+- Choosing Open in File Browser from a folder context menu launches the folder's default file-manager handler.
 - The application opens the temporary workspace copy, not a copy previously saved elsewhere. Changes made in the external application affect the workspace file.
 - The workspace watches the temporary tree. File content changes mark the workspace as changed even when the file tree is unchanged.
 - Files and folders created, deleted, or renamed by another application are reflected in the tree. New paths receive nodes and automatic placement, while removed paths lose their nodes, descendants, and lines.
