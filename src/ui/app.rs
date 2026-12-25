@@ -338,6 +338,14 @@ impl TestSession {
         }
     }
 
+    pub fn context_menu_open(&self) -> bool {
+        self.state
+            .borrow()
+            .context_popover
+            .as_ref()
+            .is_some_and(gtk::prelude::WidgetExt::is_visible)
+    }
+
     pub fn activate_context_action(&self, name: &str) -> bool {
         let popover = self.state.borrow_mut().context_popover.clone();
         let Some(popover) = popover else {

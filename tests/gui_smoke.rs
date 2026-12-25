@@ -305,6 +305,7 @@ fn headless_gtk_smoke() {
     session.cancel_inline_entry();
     assert!(pump_until(TIMEOUT, || session.inline_entry().is_none()));
     session.close_context_menu();
+    assert!(pump_until(TIMEOUT, || !session.context_menu_open()));
 
     assert!(
         gtk::prelude::WidgetExt::activate_action(window.window(), "win.new-folder", None).is_ok()
@@ -355,6 +356,7 @@ fn headless_gtk_smoke() {
     session.cancel_inline_entry();
     assert!(pump_until(TIMEOUT, || session.inline_entry().is_none()));
     session.close_context_menu();
+    assert!(pump_until(TIMEOUT, || !session.context_menu_open()));
     assert_eq!(session.tree_paths(), vec!["Alpha".to_string()]);
 
     let canvas = window.canvas();
