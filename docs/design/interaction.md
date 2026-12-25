@@ -110,7 +110,7 @@ With no current-directory view, commands that create or insert entries use the f
 | Focused file | That file's containing folder, placing results as siblings. |
 | No selection or focus | Workspace root. |
 
-Right-clicking a folder offers `Paste Into Folder` and `New Folder Inside`, which override the focus rule for that action. Right-clicking empty canvas targets the root and uses the click position for a new top-level folder.
+Right-clicking a folder offers `Paste Into Folder` and `New Folder Inside`, which override the focus rule for that action. It also offers `Open in File Browser`, which launches the folder path through the system default handler. Every node context menu includes `Properties`, displaying name, kind, workspace path, absolute location, size or direct-entry count, and modification time when available. Right-clicking empty canvas targets the root and uses the click position for a new top-level folder.
 
 ### New Folder
 
