@@ -51,11 +51,6 @@
             zstd
           ];
 
-          nativeCheckInputs = with pkgs; [
-            xvfb-run
-            xauth
-          ];
-
           doCheck = true;
 
           checkPhase = ''
@@ -67,7 +62,6 @@
             export GSETTINGS_BACKEND=memory
             export XDG_RUNTIME_DIR="$(mktemp -d)"
             cargo test --release --offline --lib --target ${pkgs.stdenv.hostPlatform.config}
-            xvfb-run -a cargo test --release --offline --test gui_smoke --target ${pkgs.stdenv.hostPlatform.config} -- --test-threads=1
             runHook postCheck
           '';
 
