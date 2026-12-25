@@ -6,7 +6,7 @@ This document defines user input, selection, dragging, drop results, keyboard an
 
 The canvas widget owns keyboard focus while no inline entry or dialog is active. Text entries and dialogs consume their own keyboard input. Global shortcuts are installed as GTK application actions so they work when the canvas has focus; Delete, F2, Home, Escape, and Enter are handled by the canvas and context-specific controls.
 
-Pointer input on the canvas is mapped to canvas coordinates through the inverse view transform. Hit testing checks node footprints in paint order, with topmost nodes first.
+Pointer input on the canvas is mapped to canvas coordinates through the inverse view transform. Hit testing checks expand controls and node content bounds in paint order, with topmost nodes first. Content bounds cover the icon and the node's rendered label width plus padding, not the full layout footprint, so clicks outside the visible content miss the node.
 
 ## Selection
 
@@ -36,8 +36,10 @@ A drag begins after the platform drag threshold is exceeded.
 ### Captured ring drag
 
 - The dragged node stays on its parent folder's ring radius around the structure root. Radial pointer movement does not change the node's distance from the root. The node is constrained to the parent folder's angular sector.
+- Crossing a sector-boundary dead band moves the captured drag to a sibling ring segment sharing the same root center and ring radius, allowing drops between adjacent folders on one ring without first leaving the ring.
+- Dragging a folder ignores that folder's own descendant nodes and rings as targets, so an expanded root structure can be moved past or over its own content without a self-drop refusal.
 - Pointer angle is evaluated relative to the dragged node's grab offset inside the parent folder's sector, so the node does not jump when capture starts.
-- The node snaps toward the nearest angular slot in the folder's sectoral child order.
+- The node snaps toward the nearest weighted angular slot in the folder's sectoral child order.
 - Reordering uses angular hysteresis: the order changes only after the pointer crosses the midpoint between the current sector slot and an adjacent slot plus an angular margin.
 - Reversing an order change requires crossing the corresponding midpoint plus margin on the opposite side. The margin prevents rapid swapping near boundaries.
 - An order change recalculates the child sectors and ring for the previewed child order. Siblings animate toward their new slots. The dragged node remains captured.
@@ -123,9 +125,9 @@ Rename opens an inline editor on the node label with the current name selected. 
 
 ### Delete
 
-Delete opens a confirmation dialog naming the selected count; deleting a non-empty folder states that its contents are included. On confirmation, selected roots and their descendants move to the system trash. Cancel leaves everything unchanged. Trash failure shows an error and leaves the workspace unchanged.
+Delete opens a confirmation dialog naming the selected count; deleting a non-empty folder states that its contents are included. On confirmation, selected roots and their descendants move to the system trash. When the platform rejects trash on an internal or temporary mount, the operation falls back to a reserved hidden session-trash directory inside the temporary workspace. Cancel leaves everything unchanged. Trash or fallback failure shows an error and leaves the workspace unchanged.
 
-Delete removes nodes, lines, and subtree state from the live layout and adds one undoable trash operation. Trashed entries remain in the system trash after the application closes.
+Delete removes nodes, lines, and subtree state from the live layout and adds one undoable trash operation. System-trashed entries remain in the system trash after the application closes; session-trash fallback entries are removed with the temporary workspace.
 
 ### Cut, Copy, and Paste
 

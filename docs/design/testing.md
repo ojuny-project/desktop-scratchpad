@@ -32,10 +32,11 @@ Core and filesystem tests are part of `cargo test` and run in the Nix package ch
 - Children partition the parent angular sector into weighted sub-sectors based on visible subtree size, and sit at the middle angles of those sub-sectors.
 - Small subfolder sectors are capped to a quarter turn; a single sparse subfolder uses a bounded arc instead of a full ring, while a subtree with many files receives a wider sector.
 - A heavy subfolder gets a wider sector than light siblings, preventing an oversized outer ring for that folder.
-- Ring radii derive from footprint rectangle clearance instead of circumscribed disc spacing, so the second ring is tight when node angles avoid overlap.
+- Ring radii derive from footprint rectangle clearance with a minimum ring gap; adjacent rings stay visibly separate without disc-spacing inflation.
 - Two expanded subfolders place their children on the same outer ring in separate angular sectors.
 - Adjacent nodes on a ring, adjacent rings, and the root clearance never overlap by footprint rectangles.
 - Dense rings increase R_d to satisfy the angular separation bound.
+- Pointer hit testing uses visible content bounds, not the full layout footprint.
 - Collapsed folders hide their descendants and remove deeper rings.
 - Expanding a nested folder increases the structure footprint around the root.
 - Adding or removing a child recalculates ring radii and sectors.
@@ -62,13 +63,15 @@ Core and filesystem tests are part of `cargo test` and run in the Nix package ch
 - Free dragging captures only a folder whose ring radial band contains the pointer within that folder's angular sector, including the top segment; pointer angles outside the sector do not capture that folder.
 - Captured drags stay at ring radius regardless of radial pointer movement.
 - Angular order changes only after crossing midpoint plus margin and requires the opposite crossing to reverse.
+- Captured drags cross a boundary dead band to sibling ring segments on the same ring.
+- Dragging an expanded folder ignores its own descendant nodes and rings and drops freely without self-refusal.
 - Capture occurs inside the capture boundary; leaving requires crossing the larger escape boundary.
 - Pointer movement inside the dead zone does not toggle capture.
 - Captured release commits order with no filesystem move record.
 - Leaving a ring switches to free state and removes the preview child from its old parent.
 - Re-entering a ring previews insertion at the matching angle.
 - Escape cancels drag state and restores pre-drag preview state.
-- Self and descendant drops are refused.
+- Drops that explicitly target self or a descendant are refused.
 - Focus target rules choose focused folder, focused file's parent, or root.
 - Block drag preserves internal order and uses the same thresholds.
 - Drag thresholds produce identical results at every zoom level because they are evaluated in canvas units.
@@ -96,7 +99,8 @@ Tests create isolated fixture roots and set XDG environment paths inside the fix
 - Two launches create distinct directories.
 - Missing, non-absolute, or unwritable configured parent fails workspace creation.
 - Cleanup removes the temporary workspace recursively.
-- Trash entries moved from the workspace remain after workspace cleanup.
+- System trash entries moved from the workspace remain after workspace cleanup.
+- The reserved session-trash fallback moves, identifies, restores, and is ignored by workspace scanning.
 
 ### Scanning and watching
 

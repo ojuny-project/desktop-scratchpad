@@ -44,19 +44,20 @@ Ring radii are chosen from the footprint rectangles and clearance `g` rather tha
 ```text
 clear_x = W + g
 clear_y = H + g
+min_ring_gap = max(2 * escape_boundary, H + g)
 ```
 
-Two nodes are clear when `|dx| >= clear_x` or `|dy| >= clear_y`. Each `R_d` is the smallest radius at least one clearance gap beyond `R_(d-1)` that keeps every depth-`d` node rectangle clear of every other depth-`d` node and of every node on an earlier ring. This keeps concentric rings tight instead of forcing a full node diameter between layers in every direction.
+Two nodes are clear when `|dx| >= clear_x` or `|dy| >= clear_y`. Each `R_d` is at least `R_(d-1) + min_ring_gap` and is the smallest radius that keeps every depth-`d` node rectangle clear of every other depth-`d` node and of every node on an earlier ring. The minimum gap keeps adjacent rings visually separate and keeps capture bands from overlapping, while angular constraints grow rings only as far as rectangle clearance requires.
 
 ### Angular sectors
 
-- The root's angular space is the full circle. Each child gets a share proportional to its visible subtree node count, so a folder containing many files claims a wider segment than small siblings.
+- The root's angular space is the full circle. Each child gets a share proportional to its visible subtree node count.
 - Each child center sits at the middle angle of its weighted share.
-- An expanded child folder's share becomes its sector, capped to at least a quarter turn (90 degrees) for small subtrees and expanded up to a wider arc as its visible subtree grows. A sparse single subfolder therefore uses a bounded arc instead of a full ring, while a dense subfolder gets enough arc to avoid an oversized ring.
-- An expanded folder's sector is partitioned among its own children on the next ring using the same weighted rule, and each grandchild center sits at the middle angle of its sub-share.
+- A sole child folder's sector is capped to `max(90 degrees, descendant_count * 45 degrees)`, so a sparse single subfolder uses a bounded arc while a dense one expands.
+- When a folder has multiple children, their weighted shares use the full parent sector. A folder's sector is partitioned among its own children on the next ring by the same weighted rule, and each grandchild center sits at the middle angle of its sub-share.
 - Multiple expanded subfolders occupy separate radial segments of the same deeper ring. This recursion repeats for nested subfolders. Angular order follows child order counterclockwise.
 
-Layout records for each folder with visible children: the ring center (the structure root position), the children ring radius, the folder's sector start angle, and its sector width. Child slot angles are the centers of weighted sub-sectors inside that sector.
+Layout records for each folder with visible children: the ring center (the structure root position), the children ring radius, the folder's sector start angle, and its sector width. Child slot angles are the centers of weighted sub-sectors inside that sector. Ring guides leave a small angular gap and draw radial tick marks at sector boundaries so segments are visible.
 
 ### Child order and insertion
 
@@ -162,26 +163,26 @@ Tests assert settled target positions from the solver, not animation timing.
 Thresholds are defined for the dragged node center, after subtracting the initial grab offset from the pointer. Let `d` be the distance from the dragged node center to the structure root (the ring center), `R` the folder's children ring radius, and `B` the visual band half-width measured from the ring centerline. For nested folders, the band applies only inside the folder's angular sector.
 
 ```text
-B = r + band_padding
-capture_boundary = B - hysteresis_margin
-escape_boundary  = B + hysteresis_margin
+B = max(0.6 * H, 0.25 * W)
+hysteresis_margin = 0.1 * B
+capture_boundary = B - min(hysteresis_margin, B / 2)
+escape_boundary  = B + min(hysteresis_margin, B / 2)
 ```
 
-Values are clamped so both boundaries remain positive and the capture boundary is smaller than the escape boundary.
+Values are clamped so both boundaries remain positive and the capture boundary is smaller than the escape boundary. `B` is derived from node footprint dimensions so bands stay modest relative to ring separation.
 
 - A free node enters capture when `abs(d - R) < capture_boundary`.
 - A captured node leaves capture when `abs(d - R) > escape_boundary`.
 - The region between the two boundaries is the dead zone.
 
-`band_padding` is a fraction of the node footprint size. `hysteresis_margin` is a fraction of the footprint size. Both are constants in canvas units derived from node metrics. Because the node center stays at `R` while captured, a captured drag does not move radially.
+`hysteresis_margin` scales with `B`. Because the node center stays at `R` while captured, a captured drag does not move radially.
 
 Angular reorder hysteresis uses the angular gap between adjacent slots:
 
 - Crossing from the current slot toward an adjacent slot changes order only after passing `gap / 2 + angular_margin`.
-- The margin is a fraction of the angular gap and is bounded so it cannot exceed half a gap.
-- After an order change the ring is recalculated; the dragged node remains associated with its new slot and must cross the opposite midpoint plus margin to reverse.
-
-Exact fractions are implementation constants validated by interaction tests.
+- The margin is 8 percent of the angular gap and is bounded so it cannot exceed half a gap.
+- Sector-boundary switching has its own angular dead band of up to 15 percent of the folder's sector width or one clearance radius, whichever is smaller. A captured node changes to a sibling ring segment on the same ring only after crossing that band, reducing snapping at segment joins.
+- In a full circle, crossing remains cyclic. In a bounded sector, edge slots stop at the end of the sector.
 
 ## View transform
 
