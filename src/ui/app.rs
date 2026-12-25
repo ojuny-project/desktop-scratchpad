@@ -82,10 +82,6 @@ struct StartupResources {
     results_rx: Receiver<JobResult>,
 }
 
-fn session_trash_dir_name() -> &'static str {
-    SESSION_TRASH_DIR_NAME
-}
-
 fn cleanup_after_failed_startup(root: &Path) {
     if let Err(error) = cleanup_workspace(root) {
         eprintln!("desktop-scratchpad: {error}");
@@ -106,7 +102,7 @@ fn load_startup() -> Result<StartupResources, String> {
             return Err(error.to_string());
         }
     };
-    let trash = TrashAdapter::new_with_fallback(workspace_root.join(session_trash_dir_name()));
+    let trash = TrashAdapter::new_with_fallback(workspace_root.join(SESSION_TRASH_DIR_NAME));
     let executor = AppExecutor {
         engine: engine.clone(),
         trash: trash.clone(),
@@ -2795,8 +2791,7 @@ impl AppState {
                 }
                 if let Ok(modified) = metadata.modified() {
                     if let Ok(duration) = modified.duration_since(std::time::UNIX_EPOCH) {
-                        if let Ok(date) =
-                            glib::DateTime::from_unix_local(duration.as_secs() as i64)
+                        if let Ok(date) = glib::DateTime::from_unix_local(duration.as_secs() as i64)
                         {
                             if let Ok(formatted) = date.format("%Y-%m-%d %H:%M:%S") {
                                 lines.push(format!("Modified: {formatted}"));

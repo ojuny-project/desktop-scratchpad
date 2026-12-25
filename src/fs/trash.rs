@@ -1471,7 +1471,8 @@ mod tests {
             .unwrap();
         let finished = SystemTime::now();
         assert!(!file.exists());
-        let entries = adapter.identify_new_entries(&snapshot, std::slice::from_ref(&file), started, finished);
+        let entries =
+            adapter.identify_new_entries(&snapshot, std::slice::from_ref(&file), started, finished);
         assert_eq!(entries.len(), 1);
         assert!(entries[0].restorable);
         assert_eq!(entries[0].identification, TrashIdentification::Identified);

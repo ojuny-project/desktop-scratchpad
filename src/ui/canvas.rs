@@ -1143,7 +1143,7 @@ fn draw_canvas(canvas: &Canvas, snapshot: &gtk::Snapshot) {
         let cr = snapshot.append_cairo(&screen_bounds);
         cr.translate(view.origin.x, view.origin.y);
         cr.scale(view.zoom, view.zoom);
-        draw_overlays(&cr, scene, &metrics, &colors);
+        draw_overlays(canvas, &cr, scene, &metrics, &colors);
     }
 
     snapshot.save();
@@ -1180,6 +1180,12 @@ fn draw_canvas(canvas: &Canvas, snapshot: &gtk::Snapshot) {
     }
 }
 
+fn content_rect_for(canvas: &Canvas, metrics: &CanvasMetrics, center: Point, name: &str) -> Rect {
+    let layout = canvas.create_pango_layout(Some(name));
+    let (label_width, _) = layout.pixel_size();
+    metrics.content_rect(center, (label_width as f64).min(metrics.label_width))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_node(
     canvas: &Canvas,
@@ -1214,7 +1220,7 @@ fn draw_node(
     }
 
     if selected || hovered || focused {
-        let rect = metrics.footprint_rect(center);
+        let rect = content_rect_for(canvas, metrics, center, &node.name);
         let background = if selected {
             colors.accent_bg.with_alpha(0.20)
         } else if hovered {
@@ -1371,6 +1377,7 @@ fn draw_guides_and_connectors(
 }
 
 fn draw_overlays(
+    canvas: &Canvas,
     cr: &cairo::Context,
     scene: &CanvasScene,
     metrics: &CanvasMetrics,
@@ -1386,7 +1393,7 @@ fn draw_overlays(
             continue;
         };
         let center = scene.effective_center(id).unwrap_or(node.center);
-        let rect = metrics.node.footprint_rect(center);
+        let rect = content_rect_for(canvas, metrics, center, &node.name);
         if scene.selected.contains(&id) {
             set_source(cr, &colors.accent);
             cr.set_line_width(2.0);
@@ -1442,7 +1449,7 @@ fn draw_overlays(
         if let Some(folder) = drag.refused_folder {
             if let Some(node) = scene.node(folder) {
                 let center = scene.effective_center(folder).unwrap_or(node.center);
-                let rect = metrics.node.footprint_rect(center);
+                let rect = content_rect_for(canvas, metrics, center, &node.name);
                 set_source(cr, &colors.error);
                 cr.set_line_width(2.5);
                 cr.set_dash(&[6.0, 4.0], 0.0);
@@ -1455,7 +1462,7 @@ fn draw_overlays(
             if let Some(folder) = drag.target_folder {
                 if let Some(node) = scene.node(folder) {
                     let center = scene.effective_center(folder).unwrap_or(node.center);
-                    let rect = metrics.node.footprint_rect(center);
+                    let rect = content_rect_for(canvas, metrics, center, &node.name);
                     set_source(cr, &colors.accent);
                     cr.set_line_width(2.5);
                     rounded_rect_path(cr, rect.expand(2.0), radius);
