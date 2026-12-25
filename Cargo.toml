@@ -1,0 +1,19 @@
+[package]
+name = "desktop-scratchpad"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Temporary spatial file workspace"
+
+[dependencies]
+gtk = { package = "gtk4", version = "0.9", features = ["v4_10"] }
+adw = { package = "libadwaita", version = "0.7", features = ["v1_4"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+async-channel = "2"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+tar = "0.4"
+flate2 = "1"
+xz2 = "0.1"
+bzip2 = "0.4"
+zstd = "0.13"
