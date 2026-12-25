@@ -872,18 +872,50 @@ impl AppState {
                 .collect();
             preview_layout =
                 layout_tree_with_positions(&preview_tree, &self.metrics, &structure_positions);
+            let captured = drag.is_captured();
+            let dragged_items = drag.items();
             for node in preview_tree.visible_nodes() {
+                let preview_position = preview_layout.position(node);
+                if let Some(&position) = drag.positions().get(&node) {
+                    let resolved = if captured {
+                        preview_position.unwrap_or(position)
+                    } else {
+                        position
+                    };
+                    positions.insert(node, resolved);
+                    continue;
+                }
+                let mut followed_delta = None;
+                if !captured {
+                    for &item in dragged_items {
+                        if preview_tree.is_descendant_of(node, item) {
+                            if let (Some(item_preview), Some(item_position)) =
+                                (preview_layout.position(item), drag.position(item))
+                            {
+                                followed_delta = Some(Point::new(
+                                    item_position.x - item_preview.x,
+                                    item_position.y - item_preview.y,
+                                ));
+                                break;
+                            }
+                        }
+                    }
+                }
+                if let (Some(delta), Some(preview_position)) = (followed_delta, preview_position) {
+                    positions.insert(
+                        node,
+                        Point::new(preview_position.x + delta.x, preview_position.y + delta.y),
+                    );
+                    continue;
+                }
                 let position = self
                     .rendered
                     .get(&node)
                     .copied()
-                    .or_else(|| preview_layout.position(node));
+                    .or(preview_position);
                 if let Some(position) = position {
                     positions.insert(node, position);
                 }
-            }
-            for (&node, &position) in drag.positions() {
-                positions.insert(node, position);
             }
             scene_tree = preview_tree.clone();
         } else {
@@ -3166,10 +3198,18 @@ impl AppState {
                 self.refresh_ui();
                 let menu = self.build_node_menu(node);
                 if let Some(previous) = self.context_popover.take() {
-                    previous.popdown();
+                    if previous.is_visible() {
+                        previous.popdown();
+                    }
                 }
-                self.context_popover =
-                    Some(overlay::popup_menu_at(self.window.canvas(), &menu, x, y));
+                let window = self.window.window().clone();
+                self.context_popover = Some(overlay::popup_menu_at(
+                    self.window.canvas(),
+                    &window,
+                    &menu,
+                    x,
+                    y,
+                ));
             }
             CanvasHit::Empty => {
                 self.context = ContextState {
@@ -3180,10 +3220,18 @@ impl AppState {
                 self.refresh_ui();
                 let menu = self.build_empty_menu();
                 if let Some(previous) = self.context_popover.take() {
-                    previous.popdown();
+                    if previous.is_visible() {
+                        previous.popdown();
+                    }
                 }
-                self.context_popover =
-                    Some(overlay::popup_menu_at(self.window.canvas(), &menu, x, y));
+                let window = self.window.window().clone();
+                self.context_popover = Some(overlay::popup_menu_at(
+                    self.window.canvas(),
+                    &window,
+                    &menu,
+                    x,
+                    y,
+                ));
             }
         }
     }

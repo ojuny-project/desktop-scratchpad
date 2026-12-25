@@ -360,9 +360,6 @@ impl DragScene {
         scene.visible_nodes = visible_nodes;
         let folders: Vec<NodeId> = scene.folder_nodes.iter().copied().collect();
         for folder in folders {
-            let Some(center) = layout.ring_center(folder) else {
-                continue;
-            };
             let Some(radius) = layout.ring_radius(folder) else {
                 continue;
             };
@@ -375,6 +372,16 @@ impl DragScene {
             let Some(children) = scene.folder_children.get(&folder).cloned() else {
                 continue;
             };
+            let mut root = folder;
+            while let Some(parent) = scene.parent_of(root) {
+                root = parent;
+            }
+            let center = scene
+                .node_centers
+                .get(&root)
+                .copied()
+                .or_else(|| layout.ring_center(folder))
+                .unwrap_or(Point::ORIGIN);
             scene.rings.insert(
                 folder,
                 RingGeometry {
@@ -933,6 +940,10 @@ fn resolve_free_target(
     let capture_boundary = scene.metrics.capture_boundary();
     let mut best_ring: Option<(f64, NodeId)> = None;
     for (&folder, ring) in &scene.rings {
+        let angle = angle_around(ring.center, candidate, ring.reference_angle);
+        if !angle_within_sector(angle, ring.sector_start, ring.sector_width) {
+            continue;
+        }
         let offset = radial_band_offset(candidate, ring.center, ring.radius);
         if offset < capture_boundary {
             let replace = match best_ring {
@@ -1066,6 +1077,14 @@ fn angle_around(center: Point, point: Point, fallback: f64) -> f64 {
     } else {
         fallback
     }
+}
+
+fn angle_within_sector(angle: f64, sector_start: f64, sector_width: f64) -> bool {
+    if is_full_circle(sector_width) {
+        return true;
+    }
+    let relative = (angle - sector_start).rem_euclid(TAU);
+    relative <= sector_width + 1e-9 || relative >= TAU - 1e-9
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -2002,9 +2021,9 @@ mod tests {
         assert_eq!(ring.center, root_center);
         assert_ne!(ring.center, nested_center);
         assert_eq!(Some(ring.radius), layout.ring_radius(nested));
-        assert_close(ring.reference_angle, 0.0);
-        assert_close(ring.sector_start, 0.0);
-        assert_close(ring.sector_width, std::f64::consts::PI);
+        assert_close(ring.reference_angle, std::f64::consts::PI / 2.0);
+        assert_close(ring.sector_start, std::f64::consts::PI / 2.0);
+        assert_close(ring.sector_width, std::f64::consts::PI / 2.0);
         assert_eq!(ring.children, vec![a, b]);
 
         let a_center = scene.node_center(a).unwrap();
@@ -2014,19 +2033,19 @@ mod tests {
         assert!(
             crate::core::geometry::angular_distance(
                 angle_from(root_center, a_center),
-                std::f64::consts::PI / 4.0
+                5.0 * std::f64::consts::PI / 8.0
             ) < 1e-7
         );
         assert!(
             crate::core::geometry::angular_distance(
                 angle_from(root_center, b_center),
-                3.0 * std::f64::consts::PI / 4.0
+                7.0 * std::f64::consts::PI / 8.0
             ) < 1e-7
         );
 
         let mut controller = InteractionController::new();
         controller.press(&scene, Some(a), a_center, false);
-        controller.motion(&scene, polar(ring.center, ring.radius, 120.0));
+        controller.motion(&scene, polar(ring.center, ring.radius, 160.0));
         assert_eq!(controller.preview_order(nested).unwrap(), &[b, a]);
         let drag = controller.active_drag().unwrap();
         let preview = drag.position(a).unwrap();
@@ -2034,7 +2053,7 @@ mod tests {
         assert!(
             crate::core::geometry::angular_distance(
                 angle_from(root_center, preview),
-                3.0 * std::f64::consts::PI / 4.0
+                7.0 * std::f64::consts::PI / 8.0
             ) < 1e-7
         );
         controller.motion(&scene, polar(ring.center, ring.radius, 70.0));

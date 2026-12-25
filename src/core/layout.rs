@@ -98,6 +98,9 @@ pub fn child_angles(reference_angle: f64, count: usize) -> Vec<f64> {
         .collect()
 }
 
+const MIN_SUBFOLDER_SECTOR_WIDTH: f64 = PI / 2.0;
+const SECTOR_SLOT_ANGLE: f64 = TAU / 16.0;
+
 #[derive(Clone, Copy, Debug)]
 struct Sector {
     start: f64,
@@ -112,12 +115,8 @@ impl Sector {
         }
     }
 
-    fn child(self, index: usize, count: usize) -> Self {
-        let width = self.width / count as f64;
-        Self {
-            start: self.start + width * index as f64,
-            width,
-        }
+    fn centered(start: f64, width: f64) -> Self {
+        Self { start, width }
     }
 
     fn center_angle(self) -> f64 {
@@ -177,8 +176,17 @@ fn layout_structure_into(
     root_position: Point,
     result: &mut LayoutResult,
 ) {
+    let mut subtree_sizes = HashMap::new();
+    visible_subtree_size(tree, root, &mut subtree_sizes);
     let mut visible_nodes = Vec::new();
-    collect_visible_nodes(tree, root, 0, Sector::full_circle(), &mut visible_nodes);
+    collect_visible_nodes(
+        tree,
+        root,
+        0,
+        Sector::full_circle(),
+        &subtree_sizes,
+        &mut visible_nodes,
+    );
     if visible_nodes.is_empty() {
         return;
     }
@@ -236,11 +244,46 @@ fn layout_structure_into(
         .insert(StructureId::from_node(root), root_enclosure);
 }
 
+fn visible_subtree_size(
+    tree: &WorkspaceTree,
+    node_id: NodeId,
+    sizes: &mut HashMap<NodeId, usize>,
+) -> usize {
+    if let Some(&size) = sizes.get(&node_id) {
+        return size;
+    }
+    let Some(node) = tree.node(node_id) else {
+        return 0;
+    };
+    let size = if node.kind == NodeKind::Folder && node.expanded && !node.children.is_empty() {
+        let mut size = 1usize;
+        for &child in &node.children {
+            size = size.saturating_add(visible_subtree_size(tree, child, sizes));
+        }
+        size
+    } else {
+        1
+    };
+    sizes.insert(node_id, size);
+    size
+}
+
+fn sector_width_cap(subtree_size: usize, has_visible_children: bool) -> f64 {
+    if !has_visible_children {
+        TAU
+    } else {
+        ((subtree_size as f64) * SECTOR_SLOT_ANGLE)
+            .max(MIN_SUBFOLDER_SECTOR_WIDTH)
+            .min(TAU)
+    }
+}
+
 fn collect_visible_nodes(
     tree: &WorkspaceTree,
     node_id: NodeId,
     depth: usize,
     sector: Sector,
+    subtree_sizes: &HashMap<NodeId, usize>,
     visible_nodes: &mut Vec<VisibleNode>,
 ) {
     let Some(node) = tree.node(node_id) else {
@@ -251,65 +294,144 @@ fn collect_visible_nodes(
     visible_nodes.push(VisibleNode {
         node: node_id,
         depth,
-        angle: sector.center_angle(),
+        angle: if depth == 0 {
+            0.0
+        } else {
+            sector.center_angle()
+        },
         sector,
         has_visible_children,
     });
     if !has_visible_children {
         return;
     }
-    let count = node.children.len();
-    for (index, &child) in node.children.iter().enumerate() {
+    let total_weight: usize = node
+        .children
+        .iter()
+        .map(|child| subtree_sizes.get(child).copied().unwrap_or(1).max(1))
+        .sum();
+    if total_weight == 0 {
+        return;
+    }
+    let mut cursor = sector.start;
+    for &child in &node.children {
+        let weight = subtree_sizes.get(&child).copied().unwrap_or(1).max(1);
+        let raw_width = sector.width * weight as f64 / total_weight as f64;
+        let raw_center = cursor + raw_width / 2.0;
+        cursor += raw_width;
+        let child_has_visible_children = tree.node(child).is_some_and(|child_node| {
+            child_node.kind == NodeKind::Folder
+                && child_node.expanded
+                && !child_node.children.is_empty()
+        });
+        let child_size = subtree_sizes.get(&child).copied().unwrap_or(1).max(1);
+        let width = raw_width.min(sector_width_cap(child_size, child_has_visible_children));
+        let child_sector = Sector::centered(raw_center - width / 2.0, width);
         collect_visible_nodes(
             tree,
             child,
             depth + 1,
-            sector.child(index, count),
+            child_sector,
+            subtree_sizes,
             visible_nodes,
         );
     }
 }
 
+#[allow(clippy::needless_range_loop)]
 fn compute_ring_radii(
     visible_nodes: &[VisibleNode],
     max_depth: usize,
     metrics: &NodeMetrics,
 ) -> Vec<f64> {
     let mut radii = vec![0.0_f64; max_depth + 1];
-    let required_spacing = 2.0 * metrics.radius() + metrics.clearance();
-    let mut previous_radius = 0.0_f64;
-    for (depth, radius_slot) in radii.iter_mut().enumerate().skip(1) {
-        let radial_bound = if depth == 1 {
-            required_spacing
+    let required_x = metrics.footprint_width + metrics.clearance();
+    let required_y = metrics.footprint_height + metrics.clearance();
+    let clearance = metrics.clearance().max(f64::MIN_POSITIVE);
+    for depth in 1..=max_depth {
+        let lower_bound = if depth == 1 {
+            clearance
         } else {
-            previous_radius + required_spacing
+            radii[depth - 1] + clearance
         };
-        let mut angles: Vec<f64> = visible_nodes
-            .iter()
-            .filter(|entry| entry.depth == depth)
-            .map(|entry| entry.angle)
-            .collect();
-        angles.sort_by(|first, second| first.total_cmp(second));
-        let mut radius = radial_bound;
-        if angles.len() >= 2 {
-            for index in 0..angles.len() {
-                let current = angles[index];
-                let next = if index + 1 < angles.len() {
-                    angles[index + 1]
-                } else {
-                    angles[0] + TAU
-                };
-                let gap = next - current;
-                let sine = (gap / 2.0).sin();
-                if sine > 0.0 {
-                    radius = radius.max(required_spacing / (2.0 * sine));
+        let mut radius = lower_bound;
+        for _ in 0..10_000 {
+            let mut next = radius;
+            let ring_nodes: Vec<&VisibleNode> = visible_nodes
+                .iter()
+                .filter(|entry| entry.depth == depth)
+                .collect();
+            for (first_index, first) in ring_nodes.iter().enumerate() {
+                for second in ring_nodes.iter().skip(first_index + 1) {
+                    let dx_factor = (first.angle.cos() - second.angle.cos()).abs();
+                    let dy_factor = (first.angle.sin() - second.angle.sin()).abs();
+                    if dx_factor * radius >= required_x - 1e-7
+                        || dy_factor * radius >= required_y - 1e-7
+                    {
+                        continue;
+                    }
+                    let threshold_x = if dx_factor > 1e-12 {
+                        required_x / dx_factor
+                    } else {
+                        f64::INFINITY
+                    };
+                    let threshold_y = if dy_factor > 1e-12 {
+                        required_y / dy_factor
+                    } else {
+                        f64::INFINITY
+                    };
+                    let threshold = threshold_x.min(threshold_y);
+                    if threshold.is_finite() {
+                        next = next.max(threshold);
+                    }
+                }
+                let cos_angle = first.angle.cos();
+                let sin_angle = first.angle.sin();
+                for previous in visible_nodes
+                    .iter()
+                    .filter(|entry| entry.depth < depth)
+                {
+                    let previous_radius = radii[previous.depth];
+                    let previous_x = previous_radius * previous.angle.cos();
+                    let previous_y = previous_radius * previous.angle.sin();
+                    let dx = (radius * cos_angle - previous_x).abs();
+                    let dy = (radius * sin_angle - previous_y).abs();
+                    if dx >= required_x - 1e-7 || dy >= required_y - 1e-7 {
+                        continue;
+                    }
+                    let threshold_x = axis_next_radius(cos_angle, previous_x, required_x, radius);
+                    let threshold_y = axis_next_radius(sin_angle, previous_y, required_y, radius);
+                    let threshold = threshold_x.min(threshold_y);
+                    if threshold.is_finite() {
+                        next = next.max(threshold);
+                    }
                 }
             }
+            if next <= radius + 1e-7 {
+                break;
+            }
+            radius = next;
         }
-        *radius_slot = radius;
-        previous_radius = radius;
+        radii[depth] = radius;
     }
     radii
+}
+
+fn axis_next_radius(coefficient: f64, offset: f64, required: f64, current: f64) -> f64 {
+    if coefficient.abs() <= 1e-12 {
+        return f64::INFINITY;
+    }
+    let first_root = (offset - required) / coefficient;
+    let second_root = (offset + required) / coefficient;
+    let low = first_root.min(second_root);
+    let high = first_root.max(second_root);
+    if current <= low + 1e-9 {
+        return current;
+    }
+    if current < high - 1e-9 {
+        return high.max(current + 1e-6);
+    }
+    current
 }
 
 #[cfg(test)]
@@ -350,13 +472,15 @@ mod tests {
             .iter()
             .map(|(&node, &position)| (node, position))
             .collect();
-        let minimum = 2.0 * metrics.radius() + metrics.clearance();
+        let required_x = metrics.footprint_width + metrics.clearance();
+        let required_y = metrics.footprint_height + metrics.clearance();
         for (first_index, &(first_node, first_position)) in nodes.iter().enumerate() {
             for &(second_node, second_position) in nodes.iter().skip(first_index + 1) {
-                let distance = first_position.distance_to(second_position);
+                let dx = (first_position.x - second_position.x).abs();
+                let dy = (first_position.y - second_position.y).abs();
                 assert!(
-                    distance >= minimum - 1e-7,
-                    "nodes {first_node} and {second_node} are too close: {distance} < {minimum}"
+                    dx >= required_x - 1e-7 || dy >= required_y - 1e-7,
+                    "nodes {first_node} and {second_node} overlap: dx={dx}, dy={dy}"
                 );
             }
         }
@@ -381,8 +505,7 @@ mod tests {
         assert_eq!(layout.ring_center(root), Some(center));
         assert_close(layout.ring_sector_start(root).unwrap(), 0.0);
         assert_close(layout.ring_sector_width(root).unwrap(), TAU);
-        let radial_minimum = 2.0 * metrics.radius() + metrics.clearance();
-        assert!(ring_radius >= radial_minimum - 1e-7);
+        assert!(ring_radius > 0.0);
         for (index, &child) in children.iter().enumerate() {
             let child_center = layout.position(child).unwrap();
             assert_close(center.distance_to(child_center), ring_radius);
@@ -415,13 +538,10 @@ mod tests {
             .collect();
         let layout = layout_tree(&tree, &metrics);
         let center = layout.position(root).unwrap();
-        let required_spacing = 2.0 * metrics.radius() + metrics.clearance();
-        let radial_bound = required_spacing;
-        let angular_bound = required_spacing / (2.0 * (PI / children.len() as f64).sin());
-        let expected = radial_bound.max(angular_bound);
         let radius = layout.ring_radius(root).unwrap();
-        assert_close(radius, expected);
-        assert!(radius > radial_bound);
+        let required_x = metrics.footprint_width + metrics.clearance();
+        let required_y = metrics.footprint_height + metrics.clearance();
+        assert!(radius > required_x.min(required_y));
         for &child in &children {
             let child_center = layout.position(child).unwrap();
             assert_close(center.distance_to(child_center), radius);
@@ -445,8 +565,8 @@ mod tests {
         let root_center = layout.position(root).unwrap();
         let first_ring = layout.ring_radius(root).unwrap();
         let second_ring = layout.ring_radius(nested).unwrap();
-        let spacing = 2.0 * metrics.radius() + metrics.clearance();
-        assert!(second_ring >= first_ring + spacing - 1e-7);
+        let clearance = metrics.clearance();
+        assert!(second_ring >= first_ring + clearance - 1e-7);
 
         for node in [nested, sibling] {
             let center = layout.position(node).unwrap();
@@ -454,8 +574,8 @@ mod tests {
         }
         let nested_center = layout.position(nested).unwrap();
         assert_eq!(layout.ring_center(nested), Some(root_center));
-        assert_close(layout.ring_sector_start(nested).unwrap(), 0.0);
-        assert_close(layout.ring_sector_width(nested).unwrap(), PI);
+        assert_close(layout.ring_sector_start(nested).unwrap(), PI / 2.0);
+        assert_close(layout.ring_sector_width(nested).unwrap(), PI / 2.0);
 
         for leaf in [first_leaf, second_leaf] {
             let leaf_center = layout.position(leaf).unwrap();
@@ -463,18 +583,20 @@ mod tests {
             assert!(nested_center.distance_to(leaf_center) < second_ring);
         }
         let sibling_center = layout.position(sibling).unwrap();
-        assert!(angular_distance(angle_from(root_center, nested_center), PI / 2.0) < 1e-7);
-        assert!(angular_distance(angle_from(root_center, sibling_center), 3.0 * PI / 2.0) < 1e-7);
+        assert!(angular_distance(angle_from(root_center, nested_center), 3.0 * PI / 4.0) < 1e-7);
+        assert!(
+            angular_distance(angle_from(root_center, sibling_center), 7.0 * PI / 4.0) < 1e-7
+        );
         assert!(
             angular_distance(
                 angle_from(root_center, layout.position(first_leaf).unwrap()),
-                PI / 4.0
+                5.0 * PI / 8.0
             ) < 1e-7
         );
         assert!(
             angular_distance(
                 angle_from(root_center, layout.position(second_leaf).unwrap()),
-                3.0 * PI / 4.0
+                7.0 * PI / 8.0
             ) < 1e-7
         );
         assert_all_nodes_clear(&layout, &metrics);
@@ -501,10 +623,10 @@ mod tests {
         assert_eq!(layout.ring_radius(second), Some(outer_radius));
         assert_eq!(layout.ring_center(first), Some(root_center));
         assert_eq!(layout.ring_center(second), Some(root_center));
-        assert_close(layout.ring_sector_start(first).unwrap(), 0.0);
-        assert_close(layout.ring_sector_width(first).unwrap(), PI);
-        assert_close(layout.ring_sector_start(second).unwrap(), PI);
-        assert_close(layout.ring_sector_width(second).unwrap(), PI);
+        assert_close(layout.ring_sector_start(first).unwrap(), PI / 4.0);
+        assert_close(layout.ring_sector_width(first).unwrap(), PI / 2.0);
+        assert_close(layout.ring_sector_start(second).unwrap(), 5.0 * PI / 4.0);
+        assert_close(layout.ring_sector_width(second).unwrap(), PI / 2.0);
 
         let first_a_center = layout.position(first_leaf_a).unwrap();
         let first_b_center = layout.position(first_leaf_b).unwrap();
@@ -522,14 +644,14 @@ mod tests {
         let first_b_angle = angle_from(root_center, first_b_center);
         let second_a_angle = angle_from(root_center, second_a_center);
         let second_b_angle = angle_from(root_center, second_b_center);
-        assert!(first_a_angle > 0.0 && first_a_angle < PI);
-        assert!(first_b_angle > 0.0 && first_b_angle < PI);
-        assert!(second_a_angle > PI && second_a_angle < TAU);
-        assert!(second_b_angle > PI && second_b_angle < TAU);
-        assert!(angular_distance(first_a_angle, PI / 4.0) < 1e-7);
-        assert!(angular_distance(first_b_angle, 3.0 * PI / 4.0) < 1e-7);
-        assert!(angular_distance(second_a_angle, 5.0 * PI / 4.0) < 1e-7);
-        assert!(angular_distance(second_b_angle, 7.0 * PI / 4.0) < 1e-7);
+        assert!(first_a_angle > PI / 4.0 && first_a_angle < 3.0 * PI / 4.0);
+        assert!(first_b_angle > PI / 4.0 && first_b_angle < 3.0 * PI / 4.0);
+        assert!(second_a_angle > 5.0 * PI / 4.0 && second_a_angle < 7.0 * PI / 4.0);
+        assert!(second_b_angle > 5.0 * PI / 4.0 && second_b_angle < 7.0 * PI / 4.0);
+        assert!(angular_distance(first_a_angle, 3.0 * PI / 8.0) < 1e-7);
+        assert!(angular_distance(first_b_angle, 5.0 * PI / 8.0) < 1e-7);
+        assert!(angular_distance(second_a_angle, 11.0 * PI / 8.0) < 1e-7);
+        assert!(angular_distance(second_b_angle, 13.0 * PI / 8.0) < 1e-7);
         assert_all_nodes_clear(&layout, &metrics);
     }
 
@@ -553,9 +675,9 @@ mod tests {
         let root_ring = layout.ring_radius(root).unwrap();
         let branch_ring = layout.ring_radius(branch).unwrap();
         let leaf_ring = layout.ring_radius(leaf).unwrap();
-        let spacing = 2.0 * metrics.radius() + metrics.clearance();
-        assert!(branch_ring >= root_ring + spacing - 1e-7);
-        assert!(leaf_ring >= branch_ring + spacing - 1e-7);
+        let clearance = metrics.clearance();
+        assert!(branch_ring > root_ring + clearance - 1e-7);
+        assert!(leaf_ring > branch_ring + clearance - 1e-7);
         assert_all_nodes_clear(&layout, &metrics);
     }
 
@@ -789,6 +911,52 @@ mod tests {
         );
         let empty = layout_tree(&WorkspaceTree::new(), &metrics);
         assert!(empty.bounding_box(&metrics).is_none());
+    }
+
+    #[test]
+    fn single_subfolder_ring_is_capped_to_a_quarter_turn() {
+        let metrics = metrics();
+        let mut tree = WorkspaceTree::new();
+        let root = add_folder(&mut tree, "root", None);
+        tree.set_expanded(root, true).unwrap();
+        let subfolder = add_folder(&mut tree, "subfolder", Some(root));
+        tree.set_expanded(subfolder, true).unwrap();
+        let first = add_file(&mut tree, "first.txt", Some(subfolder));
+        let second = add_file(&mut tree, "second.txt", Some(subfolder));
+        let layout = layout_tree(&tree, &metrics);
+        let root_center = layout.position(root).unwrap();
+        let start = layout.ring_sector_start(subfolder).unwrap();
+        let width = layout.ring_sector_width(subfolder).unwrap();
+        assert_close(start, 3.0 * PI / 4.0);
+        assert_close(width, PI / 2.0);
+        for leaf in [first, second] {
+            let angle = angle_from(root_center, layout.position(leaf).unwrap());
+            let relative = (angle - start).rem_euclid(TAU);
+            assert!(relative <= width + 1e-7);
+        }
+        assert_all_nodes_clear(&layout, &metrics);
+    }
+
+    #[test]
+    fn heavy_subfolder_gets_a_wider_sector_than_light_siblings() {
+        let metrics = metrics();
+        let mut tree = WorkspaceTree::new();
+        let root = add_folder(&mut tree, "root", None);
+        tree.set_expanded(root, true).unwrap();
+        let heavy = add_folder(&mut tree, "heavy", Some(root));
+        let light = add_folder(&mut tree, "light", Some(root));
+        tree.set_expanded(heavy, true).unwrap();
+        tree.set_expanded(light, true).unwrap();
+        for index in 0..10 {
+            add_file(&mut tree, &format!("file-{index}.txt"), Some(heavy));
+        }
+        add_file(&mut tree, "only.txt", Some(light));
+        let layout = layout_tree(&tree, &metrics);
+        let heavy_width = layout.ring_sector_width(heavy).unwrap();
+        let light_width = layout.ring_sector_width(light).unwrap();
+        assert!(heavy_width > PI / 2.0);
+        assert!(heavy_width > light_width);
+        assert_all_nodes_clear(&layout, &metrics);
     }
 
     #[test]

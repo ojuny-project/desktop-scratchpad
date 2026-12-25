@@ -1051,27 +1051,11 @@ fn draw_canvas(canvas: &Canvas, snapshot: &gtk::Snapshot) {
     let scale = canvas.scale_factor();
     let icon_theme = gtk::IconTheme::for_display(&canvas.display());
 
-    snapshot.save();
-    snapshot.translate(&graphene::Point::new(
-        view.origin.x as f32,
-        view.origin.y as f32,
-    ));
-    snapshot.scale(view.zoom as f32, view.zoom as f32);
-
-    let visible = Rect::from_min_max(
-        view.screen_to_canvas(Point::new(0.0, 0.0)),
-        view.screen_to_canvas(Point::new(width, height)),
-    )
-    .expand(8.0);
-    let cairo_bounds = graphene::Rect::new(
-        visible.min.x as f32,
-        visible.min.y as f32,
-        visible.width().max(1.0) as f32,
-        visible.height().max(1.0) as f32,
-    );
-
+    let screen_bounds = graphene::Rect::new(0.0, 0.0, width as f32, height as f32);
     {
-        let cr = snapshot.append_cairo(&cairo_bounds);
+        let cr = snapshot.append_cairo(&screen_bounds);
+        cr.translate(view.origin.x, view.origin.y);
+        cr.scale(view.zoom, view.zoom);
         draw_guides_and_connectors(&cr, scene, &metrics, &colors);
     }
 
@@ -1081,6 +1065,12 @@ fn draw_canvas(canvas: &Canvas, snapshot: &gtk::Snapshot) {
         .drag
         .as_ref()
         .is_some_and(|drag| drag.captured_folder.is_none());
+    snapshot.save();
+    snapshot.translate(&graphene::Point::new(
+        view.origin.x as f32,
+        view.origin.y as f32,
+    ));
+    snapshot.scale(view.zoom as f32, view.zoom as f32);
     for &id in &order {
         let Some(node) = scene.node(id) else {
             continue;
@@ -1100,12 +1090,21 @@ fn draw_canvas(canvas: &Canvas, snapshot: &gtk::Snapshot) {
             free_drag,
         );
     }
+    snapshot.restore();
 
     {
-        let cr = snapshot.append_cairo(&cairo_bounds);
+        let cr = snapshot.append_cairo(&screen_bounds);
+        cr.translate(view.origin.x, view.origin.y);
+        cr.scale(view.zoom, view.zoom);
         draw_overlays(&cr, scene, &metrics, &colors);
     }
 
+    snapshot.save();
+    snapshot.translate(&graphene::Point::new(
+        view.origin.x as f32,
+        view.origin.y as f32,
+    ));
+    snapshot.scale(view.zoom as f32, view.zoom as f32);
     for &id in &order {
         let Some(node) = scene.node(id) else {
             continue;
@@ -1127,7 +1126,6 @@ fn draw_canvas(canvas: &Canvas, snapshot: &gtk::Snapshot) {
         icon.snapshot(snapshot, rect.width(), rect.height());
         snapshot.restore();
     }
-
     snapshot.restore();
 
     if scene.nodes.is_empty() {

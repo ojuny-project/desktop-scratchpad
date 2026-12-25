@@ -310,12 +310,14 @@ pub fn build_popover_menu(menu: &gtk::gio::Menu) -> gtk::PopoverMenu {
 
 pub fn popup_menu_at(
     parent: &impl IsA<gtk::Widget>,
+    actions: &(impl IsA<gtk::Widget> + IsA<gtk::gio::ActionGroup>),
     menu: &gtk::gio::Menu,
     x: f64,
     y: f64,
 ) -> gtk::PopoverMenu {
     let popover = build_popover_menu(menu);
     popover.set_parent(parent);
+    popover.insert_action_group("win", Some(actions));
     popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(
         x.round() as i32,
         y.round() as i32,

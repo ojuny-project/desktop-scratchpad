@@ -165,7 +165,9 @@ impl MainWindow {
         }
 
         let header_bar = adw::HeaderBar::new();
-        header_bar.set_title_widget(None::<&gtk::Widget>);
+        let title_spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        title_spacer.set_can_target(false);
+        header_bar.set_title_widget(Some(&title_spacer));
 
         let new_folder_button = icon_button(
             "folder-new-symbolic",
