@@ -3785,6 +3785,11 @@ where
             return;
         };
         let mut state = app.borrow_mut();
+        if let Some(popover) = state.context_popover.take() {
+            if popover.parent().is_some() {
+                popover.popdown();
+            }
+        }
         callback(&mut state);
     });
     window.add_action(&action);
