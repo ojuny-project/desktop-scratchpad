@@ -110,14 +110,17 @@ With no current-directory view, commands that create or insert entries use the f
 | Focused file | That file's containing folder, placing results as siblings. |
 | No selection or focus | Workspace root. |
 
-Right-clicking a folder offers `Paste Into Folder` and `New Folder Inside`, which override the focus rule for that action. It also offers `Open in File Browser`, which launches the folder path through the system default handler. Every node context menu includes `Properties`, displaying name, kind, workspace path, absolute location, size or direct-entry count, and modification time when available. Right-clicking empty canvas targets the root and uses the click position for a new top-level folder.
+Right-clicking a folder offers `Paste Into Folder`, `New Folder Inside`, and `New File Inside`, which override the focus rule for those actions. It also offers `Open in File Browser`, which launches the folder path through the system default handler. Every node context menu includes `Properties`: it first invokes `org.freedesktop.FileManager1.ShowItemProperties` on the session bus so the user's desktop file manager can show its native properties view, and falls back to the built-in properties dialog with MIME type, permissions, ownership, link count, device/inode, and timestamps when that service is unavailable. Right-clicking empty canvas targets the root and offers `New Folder Here`, `New File Here`, `Paste at Root`, and `Recenter`, using the click position for a new top-level entry.
 
-### New Folder
+### New Folder and New File
 
 New Folder opens an inline entry beside the target position. The proposed name is `New Folder`, or the first unused numbered suffix such as `New Folder 2`. Enter commits, Escape cancels, and invalid or conflicting names are refused without closing the entry.
 
-- A root folder gets an anchor near the viewport center, or at the context-menu click position, with collision avoidance against existing anchors.
+New File opens the same inline entry with `New File.txt`, or a numbered suffix before the extension when that name exists, and creates an empty file in the focused or context-target folder.
+
+- A root folder or file receives an anchor near the viewport center, or at the context-menu click position, with collision avoidance against existing anchors.
 - A folder created inside another folder is inserted at the default sorted child position, recalculates the parent ring, and participates in elastic layout.
+- A created file receives the same undoable `CreateEntries` treatment as other created entries.
 
 ### Rename
 

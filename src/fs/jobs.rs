@@ -138,6 +138,10 @@ pub enum JobRequest {
         parent: PathBuf,
         name: String,
     },
+    CreateFile {
+        parent: PathBuf,
+        name: String,
+    },
     Rename {
         source: PathBuf,
         destination: PathBuf,
@@ -203,7 +207,9 @@ impl JobRequest {
     pub fn path_locks(&self) -> Vec<PathLock> {
         match self {
             Self::ScanWorkspace { root } => vec![PathLock::read(root)],
-            Self::CreateFolder { parent, name } => vec![PathLock::write(parent.join(name))],
+            Self::CreateFolder { parent, name } | Self::CreateFile { parent, name } => {
+                vec![PathLock::write(parent.join(name))]
+            }
             Self::Rename {
                 source,
                 destination,

@@ -79,7 +79,8 @@ The application is intended to run inside an ojuny scratchpad. The scratchpad wr
 - Clicking a node selects only that node. Ctrl-click toggles a node in the selection. Ctrl+A selects all visible nodes. Clicking empty canvas clears the selection.
 - Dragging an unselected node selects it before the drag begins. Dragging a selected node moves the whole selection.
 - Right-clicking a node opens its context menu. Right-clicking a selected node keeps the multi-selection. Right-clicking empty canvas opens the canvas context menu.
-- Folder context menus offer Open in File Browser. Every node context menu offers Properties, showing name, kind, workspace path, filesystem location, size or direct-entry count, and modification time when available.
+- Folder context menus offer Open in File Browser. Every node context menu offers Properties. Properties first asks the desktop file manager through the standard `org.freedesktop.FileManager1.ShowItemProperties` D-Bus method and falls back to the built-in dialog with name, kind, MIME type, workspace path, filesystem location, size or direct-entry count, permissions, owner/group IDs, link count, device/inode, and modified/accessed/created times when available.
+- Context menus also offer New File Here on empty canvas and New File Inside on folders, opening the same inline name entry with a default `New File.txt` name and numbered conflict suffix.
 - Context actions close the popover before advancing focus so inline editors open after focus returns.
 - A multi-item drag follows the same membership, capture, extraction, and drop rules for its entries. Selected siblings from the same ring move as an ordered block.
 

@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -45,8 +46,10 @@ use crate::fs::workspace::{cleanup_workspace, create_workspace};
 use crate::ui::canvas::{Canvas, CanvasDragPreview, CanvasHit, CanvasScene, RingInsertion};
 use crate::ui::chooser::{self, ConflictChoice, FolderChoice};
 use crate::ui::clipboard::{self, ClipboardMode, ClipboardResolution, InternalClipboard};
+use crate::ui::icons;
 use crate::ui::input::{
-    next_new_folder_name, place_anchor, scroll_zoom_factor, wheel_pan_delta, PanTracker,
+    next_new_file_name, next_new_folder_name, place_anchor, scroll_zoom_factor, wheel_pan_delta,
+    PanTracker,
 };
 use crate::ui::overlay::{
     self, ClosePromptChoice, InlineEntryHandle, InlineEntryMode, InlineEntryOutcome,
@@ -508,6 +511,10 @@ enum InlineTarget {
         parent: Option<NodeId>,
         desired_anchor: Option<Point>,
     },
+    NewFile {
+        parent: Option<NodeId>,
+        desired_anchor: Option<Point>,
+    },
     Rename {
         node: NodeId,
         old_name: String,
@@ -524,6 +531,12 @@ enum PendingOperation {
         parent: Option<NodeId>,
         name: String,
         desired_anchor: Option<Point>,
+    },
+    CreateFile {
+        parent: Option<NodeId>,
+        name: String,
+        desired_anchor: Option<Point>,
+        order_before: Vec<NodeId>,
     },
     Rename {
         node: NodeId,
@@ -825,10 +838,10 @@ impl AppState {
                 }
                 "ctx-properties" => !busy && context_node.is_some(),
                 "ctx-expand" => !busy && context_node_data.is_some_and(|node| node.is_folder()),
-                "ctx-new-folder-inside" | "ctx-paste-into" => {
+                "ctx-new-folder-inside" | "ctx-new-file-inside" | "ctx-paste-into" => {
                     !busy && folder_override.is_some() && self.inline.is_none()
                 }
-                "ctx-new-folder-here" => {
+                "ctx-new-folder-here" | "ctx-new-file-here" => {
                     !busy && self.context.node.is_none() && self.inline.is_none()
                 }
                 "ctx-paste-root" => !busy && self.context.node.is_none(),
@@ -1340,6 +1353,33 @@ impl AppState {
                     }
                     Err(error) => {
                         self.show_operation_error("Create folder", &error.to_string());
+                        self.recompute_and_refresh();
+                    }
+                }
+            }
+            PendingOperation::CreateFile {
+                parent,
+                name,
+                desired_anchor,
+                order_before,
+            } => {
+                let result = self.tree.insert_node(NodeKind::File, name, parent, 1);
+                match result {
+                    Ok(node) => {
+                        if let Some(desired) = desired_anchor {
+                            let occupied = self.top_level_anchor_points_excluding(&[node]);
+                            let anchor = place_anchor(desired, &occupied, self.anchor_clearance());
+                            let _ = self.tree.set_anchor(node, anchor);
+                        }
+                        if let Some(record) =
+                            CreateEntriesRecord::capture(&self.tree, parent, &[node], order_before)
+                        {
+                            self.undo.push(UndoRecord::CreateEntries(record));
+                        }
+                        self.recompute_and_refresh();
+                    }
+                    Err(error) => {
+                        self.show_operation_error("Create file", &error.to_string());
                         self.recompute_and_refresh();
                     }
                 }
@@ -1967,6 +2007,36 @@ impl AppState {
         self.submit_job(request, operation, "Creating folder");
     }
 
+    fn submit_create_file(
+        &mut self,
+        parent: Option<NodeId>,
+        name: String,
+        desired_anchor: Option<Point>,
+    ) {
+        if !self.accepting_commands || self.closing || self.closed {
+            return;
+        }
+        let parent_dir = match self.target_directory(parent) {
+            Ok(path) => path,
+            Err(message) => {
+                self.show_operation_error("New file", &message);
+                return;
+            }
+        };
+        let order_before = self.container_order(parent);
+        let request = JobRequest::CreateFile {
+            parent: parent_dir,
+            name: name.clone(),
+        };
+        let operation = PendingOperation::CreateFile {
+            parent,
+            name,
+            desired_anchor,
+            order_before,
+        };
+        self.submit_job(request, operation, "Creating file");
+    }
+
     fn trigger_new_folder_at(&mut self, target: FocusTarget, desired_anchor: Option<Point>) {
         if !self.can_run_commands() {
             return;
@@ -2022,7 +2092,77 @@ impl AppState {
                             let (parent, desired_anchor) = (*parent, *desired_anchor);
                             state.submit_create_folder(parent, text, desired_anchor);
                         }
-                        InlineTarget::Rename { .. } => {}
+                        InlineTarget::NewFile { .. } | InlineTarget::Rename { .. } => {}
+                    },
+                    InlineEntryOutcome::Cancel => {}
+                }
+                state.refresh_ui();
+            },
+        );
+        handle.set_anchor(screen_position, view.zoom);
+        self.inline = Some(ActiveInline {
+            handle,
+            anchor_canvas,
+        });
+        self.refresh_ui();
+    }
+
+    fn trigger_new_file_at(&mut self, target: FocusTarget, desired_anchor: Option<Point>) {
+        if !self.can_run_commands() {
+            return;
+        }
+        let parent = target.folder();
+        if let Some(folder) = parent {
+            if !self.tree.contains(folder) {
+                self.show_status_only("The target folder no longer exists.");
+                return;
+            }
+        }
+        let name = next_new_file_name(&self.tree, parent);
+        let anchor = desired_anchor.unwrap_or_else(|| self.viewport_center_canvas());
+        let anchor_canvas = match parent {
+            Some(folder) => self.rendered_center(folder),
+            None => anchor,
+        };
+        let snapshot = self.tree.clone();
+        let parent_for_validation = parent;
+        let validator = move |text: &str| {
+            validate_name(text).map_err(|error| error.to_string())?;
+            if snapshot.find_child(parent_for_validation, text).is_some() {
+                return Err("A file or folder with that name already exists.".to_string());
+            }
+            Ok(())
+        };
+        let weak = self.session_weak.clone();
+        let inline_target = InlineTarget::NewFile {
+            parent,
+            desired_anchor: if parent.is_none() { Some(anchor) } else { None },
+        };
+        let view = self.window.canvas().view();
+        let screen_position = view.canvas_to_screen(anchor_canvas);
+        let overlay_widget = self.window.content_overlay().clone();
+        let handle = InlineEntryHandle::show(
+            &overlay_widget,
+            &name,
+            InlineEntryMode::NewFile,
+            true,
+            validator,
+            move |outcome| {
+                let Some(app) = weak.upgrade() else {
+                    return;
+                };
+                let mut state = app.borrow_mut();
+                state.inline = None;
+                match outcome {
+                    InlineEntryOutcome::Commit(text) => match &inline_target {
+                        InlineTarget::NewFile {
+                            parent,
+                            desired_anchor,
+                        } => {
+                            let (parent, desired_anchor) = (*parent, *desired_anchor);
+                            state.submit_create_file(parent, text, desired_anchor);
+                        }
+                        InlineTarget::NewFolder { .. } | InlineTarget::Rename { .. } => {}
                     },
                     InlineEntryOutcome::Cancel => {}
                 }
@@ -2766,20 +2906,29 @@ impl AppState {
         let Some(data) = self.tree.node(node) else {
             return;
         };
+        let absolute_path = self.absolute_path(node);
+        if let Some(path) = &absolute_path {
+            if launch::show_file_manager_properties(std::slice::from_ref(path)).is_ok() {
+                return;
+            }
+        }
         let name = data.name.clone();
         let kind = if data.is_folder() { "Folder" } else { "File" };
         let relative = data.relative_path.clone();
-        let absolute = self
-            .absolute_path(node)
+        let absolute = absolute_path
+            .as_ref()
             .map(|path| path.display().to_string())
             .unwrap_or_else(|| "Unavailable".to_string());
+        let content_type = icons::content_type_description_for_path(&relative)
+            .unwrap_or_else(|| "Unknown".to_string());
         let mut lines = vec![
             format!("Name: {name}"),
             format!("Kind: {kind}"),
+            format!("Type: {content_type}"),
             format!("Workspace path: {relative}"),
             format!("Location: {absolute}"),
         ];
-        if let Some(path) = self.absolute_path(node) {
+        if let Some(path) = absolute_path {
             if let Ok(metadata) = std::fs::metadata(&path) {
                 if metadata.is_file() {
                     lines.push(format!("Size: {} bytes", metadata.len()));
@@ -2789,15 +2938,27 @@ impl AppState {
                         .unwrap_or(0);
                     lines.push(format!("Direct entries: {count}"));
                 }
-                if let Ok(modified) = metadata.modified() {
-                    if let Ok(duration) = modified.duration_since(std::time::UNIX_EPOCH) {
-                        if let Ok(date) = glib::DateTime::from_unix_local(duration.as_secs() as i64)
-                        {
-                            if let Ok(formatted) = date.format("%Y-%m-%d %H:%M:%S") {
-                                lines.push(format!("Modified: {formatted}"));
-                            }
-                        }
-                    }
+                lines.push(format!(
+                    "Permissions: {} ({:04o})",
+                    format_permissions(metadata.mode()),
+                    metadata.mode() & 0o7777
+                ));
+                lines.push(format!("Owner UID: {}", metadata.uid()));
+                lines.push(format!("Group GID: {}", metadata.gid()));
+                lines.push(format!("Links: {}", metadata.nlink()));
+                lines.push(format!(
+                    "Device:Inode: {}:{}",
+                    metadata.dev(),
+                    metadata.ino()
+                ));
+                if let Some(modified) = format_file_time(metadata.modified().ok()) {
+                    lines.push(format!("Modified: {modified}"));
+                }
+                if let Some(accessed) = format_file_time(metadata.accessed().ok()) {
+                    lines.push(format!("Accessed: {accessed}"));
+                }
+                if let Some(created) = format_file_time(metadata.created().ok()) {
+                    lines.push(format!("Created: {created}"));
                 }
             }
         }
@@ -3324,6 +3485,7 @@ impl AppState {
             menu.append(Some(expand_label), Some("win.ctx-expand"));
             menu.append(Some("Open in File Browser"), Some("win.ctx-open-folder"));
             menu.append(Some("New Folder Inside"), Some("win.ctx-new-folder-inside"));
+            menu.append(Some("New File Inside"), Some("win.ctx-new-file-inside"));
             menu.append(Some("Paste Into Folder"), Some("win.ctx-paste-into"));
         } else {
             menu.append(Some("Open"), Some("win.ctx-open"));
@@ -3362,6 +3524,7 @@ impl AppState {
     fn build_empty_menu(&self) -> gio::Menu {
         let menu = gio::Menu::new();
         menu.append(Some("New Folder Here"), Some("win.ctx-new-folder-here"));
+        menu.append(Some("New File Here"), Some("win.ctx-new-file-here"));
         menu.append(Some("Paste at Root"), Some("win.ctx-paste-root"));
         menu.append(Some("Recenter"), Some("win.ctx-recenter"));
         menu
@@ -3785,6 +3948,25 @@ impl AppState {
     }
 }
 
+fn format_file_time(time: Option<std::time::SystemTime>) -> Option<String> {
+    let duration = time?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    let date = glib::DateTime::from_unix_local(duration.as_secs() as i64).ok()?;
+    date.format("%Y-%m-%d %H:%M:%S")
+        .ok()
+        .map(|value| value.to_string())
+}
+
+fn format_permissions(mode: u32) -> String {
+    let mut text = String::with_capacity(9);
+    for shift in [6u32, 3u32, 0u32] {
+        let bits = (mode >> shift) & 0o7;
+        text.push(if bits & 0o4 != 0 { 'r' } else { '-' });
+        text.push(if bits & 0o2 != 0 { 'w' } else { '-' });
+        text.push(if bits & 0o1 != 0 { 'x' } else { '-' });
+    }
+    text
+}
+
 fn minimal_roots(tree: &WorkspaceTree, nodes: &[NodeId]) -> Vec<NodeId> {
     let mut roots = Vec::new();
     for &node in nodes {
@@ -3910,6 +4092,14 @@ fn install_context_actions(app: &Rc<RefCell<AppState>>) {
             }),
         ),
         (
+            "ctx-new-file-inside",
+            Box::new(|state| {
+                if let Some(folder) = state.context.folder_override {
+                    state.trigger_new_file_at(FocusTarget::Folder(folder), None);
+                }
+            }),
+        ),
+        (
             "ctx-paste-into",
             Box::new(|state| {
                 if let Some(folder) = state.context.folder_override {
@@ -3962,6 +4152,13 @@ fn install_context_actions(app: &Rc<RefCell<AppState>>) {
             Box::new(|state| {
                 let anchor = state.context.click_canvas;
                 state.trigger_new_folder_at(FocusTarget::Root, anchor);
+            }),
+        ),
+        (
+            "ctx-new-file-here",
+            Box::new(|state| {
+                let anchor = state.context.click_canvas;
+                state.trigger_new_file_at(FocusTarget::Root, anchor);
             }),
         ),
         (

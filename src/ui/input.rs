@@ -129,6 +129,39 @@ pub fn next_new_folder_name(tree: &WorkspaceTree, parent: Option<NodeId>) -> Str
     }
 }
 
+pub fn next_new_file_name(tree: &WorkspaceTree, parent: Option<NodeId>) -> String {
+    let base_stem = "New File";
+    let extension = "txt";
+    let siblings: Vec<String> = match parent {
+        Some(folder) => tree
+            .children(folder)
+            .map(|children| {
+                children
+                    .iter()
+                    .filter_map(|&child| tree.node(child).map(|node| node.name.clone()))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        None => tree
+            .top_level_nodes()
+            .iter()
+            .filter_map(|&child| tree.node(child).map(|node| node.name.clone()))
+            .collect(),
+    };
+    let first = format!("{base_stem}.{extension}");
+    if !siblings.iter().any(|name| name == &first) {
+        return first;
+    }
+    let mut number = 2u64;
+    loop {
+        let candidate = format!("{base_stem} {number}.{extension}");
+        if !siblings.iter().any(|name| name == &candidate) {
+            return candidate;
+        }
+        number = number.saturating_add(1);
+    }
+}
+
 pub fn command_target_from_context(
     override_folder: Option<NodeId>,
     tree: &WorkspaceTree,
@@ -398,6 +431,22 @@ mod tests {
             .unwrap();
         assert_eq!(next_new_folder_name(&tree, None), "New Folder 3");
         assert_eq!(next_new_folder_name(&tree, Some(folder)), "New Folder");
+    }
+
+    #[test]
+    fn new_file_name_skips_existing_numbered_names() {
+        let mut tree = WorkspaceTree::new();
+        assert_eq!(next_new_file_name(&tree, None), "New File.txt");
+        let folder = tree
+            .insert_node(NodeKind::Folder, "folder", None, 0)
+            .unwrap();
+        tree.insert_node(NodeKind::File, "New File.txt", None, 0)
+            .unwrap();
+        assert_eq!(next_new_file_name(&tree, None), "New File 2.txt");
+        tree.insert_node(NodeKind::File, "New File 2.txt", None, 0)
+            .unwrap();
+        assert_eq!(next_new_file_name(&tree, None), "New File 3.txt");
+        assert_eq!(next_new_file_name(&tree, Some(folder)), "New File.txt");
     }
 
     #[test]

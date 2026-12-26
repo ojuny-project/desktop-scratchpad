@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::UNIX_EPOCH;
 
@@ -975,8 +975,14 @@ impl Canvas {
         icon
     }
 
-    fn cached_thumbnail(&self, relative_path: &str, size: i32, scale: i32) -> Option<gdk::Texture> {
-        let root = self.imp().state.borrow().workspace_root.clone()?;
+    fn cached_thumbnail(
+        &self,
+        workspace_root: Option<&Path>,
+        relative_path: &str,
+        size: i32,
+        scale: i32,
+    ) -> Option<gdk::Texture> {
+        let root = workspace_root?;
         let path = root.join(relative_path);
         let metadata = std::fs::metadata(&path).ok()?;
         let modified_nanos = metadata
@@ -1158,6 +1164,7 @@ fn draw_canvas(canvas: &Canvas, snapshot: &gtk::Snapshot) {
     let view = state.view;
     let scene = &state.scene;
     let metrics = state.metrics;
+    let workspace_root = state.workspace_root.clone();
     let scale = canvas.scale_factor();
     let icon_theme = gtk::IconTheme::for_display(&canvas.display());
 
@@ -1195,6 +1202,7 @@ fn draw_canvas(canvas: &Canvas, snapshot: &gtk::Snapshot) {
             scene,
             &colors,
             &icon_theme,
+            workspace_root.as_deref(),
             scale,
             &dragged,
             free_drag,
@@ -1260,6 +1268,7 @@ fn draw_node(
     scene: &CanvasScene,
     colors: &ThemeColors,
     icon_theme: &gtk::IconTheme,
+    workspace_root: Option<&Path>,
     scale: i32,
     dragged: &BTreeSet<NodeId>,
     free_drag: bool,
@@ -1309,7 +1318,7 @@ fn draw_node(
     let thumbnail = if node.kind == NodeKind::File
         && icons::content_type_for_path(&node.relative_path).starts_with("image/")
     {
-        canvas.cached_thumbnail(&node.relative_path, icon_size, scale)
+        canvas.cached_thumbnail(workspace_root, &node.relative_path, icon_size, scale)
     } else {
         None
     };

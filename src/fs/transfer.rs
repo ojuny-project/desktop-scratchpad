@@ -493,6 +493,35 @@ impl TransferEngine {
         }
     }
 
+    pub fn create_file(
+        &self,
+        parent: &Path,
+        name: &str,
+        cancellation: &CancellationToken,
+    ) -> Result<CreatedEntry, TransferError> {
+        check_cancel(cancellation)?;
+        let parent_dir = self.validate_workspace_dir(parent)?;
+        validate_name(name).map_err(TransferError::InvalidName)?;
+        let target = parent_dir.join(name);
+        match fs::symlink_metadata(&target) {
+            Ok(_) => return Err(TransferError::NameConflict(name.to_string())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(io_error("inspect new file", &target, error)),
+        }
+        check_cancel(cancellation)?;
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+        {
+            Ok(_) => Ok(self.created_entry(target, parent_dir, name.to_string(), EntryKind::File)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                Err(TransferError::NameConflict(name.to_string()))
+            }
+            Err(error) => Err(io_error("create file", &target, error)),
+        }
+    }
+
     pub fn rename(
         &self,
         source: &Path,
@@ -911,6 +940,10 @@ impl TransferEngine {
             }
             JobRequest::CreateFolder { parent, name } => {
                 let entry = self.create_folder(parent, name, cancellation)?;
+                Ok(JobOutput::Paths(vec![entry.path]))
+            }
+            JobRequest::CreateFile { parent, name } => {
+                let entry = self.create_file(parent, name, cancellation)?;
                 Ok(JobOutput::Paths(vec![entry.path]))
             }
             JobRequest::Rename {
@@ -2271,6 +2304,20 @@ mod tests {
             .unwrap();
         assert_eq!(nested.relative_path, "alpha/child");
         assert!(fixture.path("alpha/child").is_dir());
+
+        let created_file = fixture
+            .engine
+            .create_file(&fixture.path("alpha"), "new.txt", &token)
+            .unwrap();
+        assert_eq!(created_file.relative_path, "alpha/new.txt");
+        assert_eq!(created_file.kind, EntryKind::File);
+        assert_eq!(fs::read(fixture.path("alpha/new.txt")).unwrap(), b"");
+        assert_eq!(
+            fixture
+                .engine
+                .create_file(&fixture.path("alpha"), "new.txt", &token),
+            Err(TransferError::NameConflict("new.txt".to_string()))
+        );
 
         for invalid in ["", "a/b", ".", ".."] {
             assert!(matches!(

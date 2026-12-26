@@ -106,6 +106,7 @@ pub fn show_close_prompt(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InlineEntryMode {
     NewFolder,
+    NewFile,
     Rename,
 }
 
@@ -237,7 +238,7 @@ impl InlineEntryHandle {
                     return;
                 }
                 match mode {
-                    InlineEntryMode::NewFolder => cancel(),
+                    InlineEntryMode::NewFolder | InlineEntryMode::NewFile => cancel(),
                     InlineEntryMode::Rename => {
                         let text = context.entry.text().to_string();
                         match validator(&text) {
