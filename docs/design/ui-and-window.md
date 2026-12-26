@@ -69,7 +69,7 @@ The canvas is one custom `gtk::Widget` subclass. It does not create a child GTK 
 3. One radial connector stem from each expanded folder's footprint edge to the midpoint of its ring segment. Stems use theme border or accent colors for active/selected branches and never paint over node footprints.
 4. Node footprints in stable paint order: resting nodes first, selected nodes above them, the active dragged preview above all.
 5. Selection outlines and focus indication.
-6. Insertion markers and ring slot previews for drag operations.
+6. Insertion markers, ring slot previews, and the shift-drag selection box for drag operations.
 7. Empty workspace hint when no nodes exist.
 
 ### Node visuals

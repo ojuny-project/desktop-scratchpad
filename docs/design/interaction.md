@@ -14,6 +14,7 @@ Pointer input on the canvas is mapped to canvas coordinates through the inverse 
 - Ctrl-click toggles the node in the selection and makes it focused.
 - Ctrl+A selects all visible nodes. Descendants of collapsed folders are not selected.
 - Primary click on empty canvas clears the selection and focus.
+- Shift-drag on empty canvas draws a selection box. Visible nodes whose interaction boxes intersect the box are added to the existing selection, and Escape cancels the box selection and restores the prior selection.
 - Dragging an unselected node selects it before drag movement starts. Dragging a selected node moves the whole selection.
 - Right-click on a node opens its context menu. If the node is already selected, the existing multi-selection is preserved. If it is not selected, it becomes the only selection.
 - Right-click on empty canvas opens the canvas context menu without changing the node selection.
@@ -67,6 +68,7 @@ A drag begins after the platform drag threshold is exceeded.
 ## Pointer pan and zoom
 
 - Primary-button drag on empty canvas pans.
+- Shift plus primary-button drag on empty canvas draws a selection box that adds intersecting visible node boxes to the selection.
 - Middle-button drag pans regardless of the node under the pointer.
 - Space plus primary-button drag pans from anywhere on the canvas.
 - Wheel or touchpad scroll pans while Ctrl is not held. Ctrl plus wheel or touchpad scroll zooms around the pointer. Touchpad pinch zooms around the pinch center.
@@ -110,7 +112,7 @@ With no current-directory view, commands that create or insert entries use the f
 | Focused file | That file's containing folder, placing results as siblings. |
 | No selection or focus | Workspace root. |
 
-Right-clicking a folder offers `Paste Into Folder`, `New Folder Inside`, and `New File Inside`, which override the focus rule for those actions. It also offers `Open in File Browser`, which launches the folder path through the system default handler. Right-clicking a ring segment targets the owning folder with the same create/paste actions even though the click is outside the folder node box. Every node context menu includes `Properties`, a built-in dialog with MIME type, permissions, ownership, link count, device/inode, and timestamps. Right-clicking empty canvas outside ring segments targets the root and offers `New Folder Here`, `New File Here`, `Paste at Root`, and `Recenter`, using the click position for a new top-level entry.
+Right-clicking a folder offers `Paste Into Folder`, `New Folder Inside`, and `New File Inside`, which override the focus rule for those actions. It also offers `Open in File Browser`, which launches the folder path in a new system file-browser window using the same desktop new-window action as the Open Workspace Folder button. Right-clicking a ring segment targets the owning folder with the same create/paste actions even though the click is outside the folder node box. Every node context menu includes `Properties`, a built-in dialog with MIME type, permissions, ownership, link count, device/inode, and timestamps. Right-clicking empty canvas outside ring segments targets the root and offers `New Folder Here`, `New File Here`, `Paste at Root`, and `Recenter`, using the click position for a new top-level entry.
 
 ### New Folder and New File
 

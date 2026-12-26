@@ -155,8 +155,7 @@ pub fn launch_workspace_folder(
     if !metadata.is_dir() {
         return Err(LaunchError::NotADirectory(target));
     }
-    let uri = file_uri_for_path(&target)?;
-    launch_uri(&uri)
+    launch_folder_in_new_window(&target)
 }
 
 pub fn launch_folder_in_new_window(path: &Path) -> Result<(), LaunchError> {

@@ -16,7 +16,7 @@ use async_channel::Receiver;
 
 use crate::config::{Config, ConfigWarning, DragAction};
 use crate::core::changed::{ChangeTracker, SaveCapture};
-use crate::core::geometry::Point;
+use crate::core::geometry::{Point, Rect};
 use crate::core::ids::{NodeId, StructureId};
 use crate::core::interaction::{
     DragScene, DropTarget, FocusTarget, InteractionController, PointerRelease,
@@ -488,10 +488,24 @@ fn show_startup_error(message: &str) {
 enum PressAction {
     Pan,
     Node(NodeId),
+    BoxSelect,
 }
 
 struct PressState {
     action: PressAction,
+}
+
+struct BoxSelectionState {
+    start: Point,
+    current: Point,
+    baseline: BTreeSet<NodeId>,
+    baseline_focus: Option<NodeId>,
+}
+
+impl BoxSelectionState {
+    fn rect(&self) -> Rect {
+        Rect::from_min_max(self.start, self.current)
+    }
 }
 
 #[derive(Default)]
@@ -635,6 +649,7 @@ pub(crate) struct AppState {
     pan: PanTracker,
     space_down: bool,
     press: Option<PressState>,
+    box_select: Option<BoxSelectionState>,
     pub(crate) drag_source_active: bool,
     drag_source_nodes: Vec<NodeId>,
     external_drop_preview: Option<(Option<NodeId>, bool)>,
@@ -982,6 +997,7 @@ impl AppState {
         }
         scene.cut = cut;
         scene.pending = self.pending_nodes.clone();
+        scene.selection_box = self.box_select.as_ref().map(BoxSelectionState::rect);
 
         if let Some(drag) = drag {
             let target = drag.target();
@@ -3313,6 +3329,20 @@ impl AppState {
                 self.refresh_ui();
             }
             CanvasHit::Empty => {
+                if modifiers.contains(gdk::ModifierType::SHIFT_MASK) {
+                    let selection = self.interaction.selection();
+                    self.box_select = Some(BoxSelectionState {
+                        start: canvas_point,
+                        current: canvas_point,
+                        baseline: selection.selected().clone(),
+                        baseline_focus: selection.focus(),
+                    });
+                    self.press = Some(PressState {
+                        action: PressAction::BoxSelect,
+                    });
+                    self.refresh_ui();
+                    return;
+                }
                 let scene = self.drag_scene();
                 self.interaction.press(&scene, None, canvas_point, false);
                 self.press = Some(PressState {
@@ -3372,6 +3402,10 @@ impl AppState {
                     self.ensure_animation();
                 }
             }
+            PressAction::BoxSelect => {
+                self.update_box_selection(self.pointer_canvas);
+                self.refresh_ui();
+            }
         }
     }
 
@@ -3382,6 +3416,12 @@ impl AppState {
             return;
         };
         self.pan.end();
+        if matches!(press.action, PressAction::BoxSelect) {
+            self.update_box_selection(self.pointer_canvas);
+            self.box_select = None;
+            self.refresh_ui();
+            return;
+        }
         if !matches!(press.action, PressAction::Node(_)) || self.drag_source_active {
             return;
         }
@@ -3567,6 +3607,15 @@ impl AppState {
         }
         let ctrl = modifiers.contains(gdk::ModifierType::CONTROL_MASK);
         if key == gdk::Key::Escape {
+            if let Some(box_select) = self.box_select.take() {
+                let visible = self.tree.visible_nodes();
+                let selection = self.interaction.selection_mut();
+                selection.set_selected(box_select.baseline, &visible);
+                selection.set_focus(box_select.baseline_focus);
+                self.press = None;
+                self.refresh_ui();
+                return true;
+            }
             if self.interaction.cancel() {
                 self.recompute_and_refresh();
                 return true;
@@ -3857,6 +3906,23 @@ impl AppState {
             }
         }
         best.map(|(_, folder)| folder)
+    }
+
+    fn update_box_selection(&mut self, pointer: Point) {
+        let (rect, baseline) = {
+            let Some(state) = self.box_select.as_mut() else {
+                return;
+            };
+            state.current = pointer;
+            (state.rect(), state.baseline.clone())
+        };
+        let hits = self.window.canvas().nodes_intersecting_canvas_rect(rect);
+        let mut selected = baseline;
+        selected.extend(hits);
+        let visible = self.tree.visible_nodes();
+        self.interaction
+            .selection_mut()
+            .set_selected(selected, &visible);
     }
 
     fn drop_target_at(&self, point: Point) -> (Option<NodeId>, bool) {
@@ -4359,6 +4425,7 @@ fn create_window(
         pan: PanTracker::new(),
         space_down: false,
         press: None,
+        box_select: None,
         drag_source_active: false,
         drag_source_nodes: Vec::new(),
         external_drop_preview: None,
@@ -4428,6 +4495,7 @@ fn handle_close_request(app: &Rc<RefCell<AppState>>) -> glib::Propagation {
         state.interaction.cancel();
         state.pan.end();
         state.press = None;
+        state.box_select = None;
         state.inline.take()
     };
     if let Some(inline) = inline {

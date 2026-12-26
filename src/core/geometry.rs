@@ -153,6 +153,13 @@ impl Rect {
             && point.y <= self.max.y
     }
 
+    pub fn intersects(&self, other: Rect) -> bool {
+        self.min.x <= other.max.x
+            && self.max.x >= other.min.x
+            && self.min.y <= other.max.y
+            && self.max.y >= other.min.y
+    }
+
     pub fn expand(&self, margin: f64) -> Rect {
         Rect {
             min: Point::new(self.min.x - margin, self.min.y - margin),
@@ -283,6 +290,8 @@ mod tests {
         assert_eq!(rect.width(), 30.0);
         assert_eq!(rect.height(), 40.0);
         assert!(rect.contains(Point::new(10.0, 20.0)));
+        assert!(rect.intersects(Rect::from_center_size(Point::new(25.0, 20.0), 10.0, 10.0)));
+        assert!(!rect.intersects(Rect::from_center_size(Point::new(60.0, 20.0), 10.0, 10.0)));
     }
 
     #[test]

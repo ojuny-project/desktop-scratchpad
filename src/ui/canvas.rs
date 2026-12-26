@@ -258,6 +258,7 @@ pub struct CanvasScene {
     pub cut: BTreeSet<NodeId>,
     pub pending: BTreeSet<NodeId>,
     pub drag: Option<CanvasDragPreview>,
+    pub selection_box: Option<Rect>,
 }
 
 impl CanvasScene {
@@ -920,6 +921,20 @@ impl Canvas {
         })
     }
 
+    pub fn nodes_intersecting_canvas_rect(&self, rect: Rect) -> Vec<NodeId> {
+        let state = self.imp().state.borrow();
+        state
+            .scene
+            .nodes
+            .iter()
+            .filter_map(|node| {
+                let center = state.scene.effective_center(node.id)?;
+                let bounds = content_rect_for(self, &state.metrics, center, node);
+                bounds.intersects(rect).then_some(node.id)
+            })
+            .collect()
+    }
+
     fn measured_label_size(&self, text: &str, max_width: f64) -> (f64, f64) {
         let layout = self.create_pango_layout(Some(text));
         layout.set_single_paragraph_mode(true);
@@ -1559,6 +1574,19 @@ fn draw_overlays(
             set_source(cr, &outline);
             cr.set_line_width(1.0);
             let _ = cr.stroke();
+        }
+    }
+
+    if let Some(rect) = scene.selection_box {
+        if rect.width() > 0.5 || rect.height() > 0.5 {
+            set_source(cr, &colors.accent.with_alpha(0.12));
+            cr.rectangle(rect.min.x, rect.min.y, rect.width(), rect.height());
+            let _ = cr.fill_preserve();
+            set_source(cr, &colors.accent.with_alpha(0.9));
+            cr.set_line_width(1.5);
+            cr.set_dash(&[5.0, 3.0], 0.0);
+            let _ = cr.stroke();
+            cr.set_dash(&[], 0.0);
         }
     }
 

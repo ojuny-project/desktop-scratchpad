@@ -87,6 +87,19 @@ impl SelectionState {
         }
     }
 
+    pub fn set_selected(&mut self, selected: BTreeSet<NodeId>, visible: &[NodeId]) {
+        self.selected = selected;
+        let focus_kept = self
+            .focus
+            .is_some_and(|focus| self.selected.contains(&focus));
+        if !focus_kept {
+            self.focus = visible
+                .iter()
+                .copied()
+                .find(|node| self.selected.contains(node));
+        }
+    }
+
     pub fn right_click(&mut self, node: Option<NodeId>) {
         if let Some(node) = node {
             if !self.selected.contains(&node) {
@@ -1518,6 +1531,12 @@ mod tests {
         assert!(selection.is_empty());
         assert_eq!(selection.focus(), None);
         assert_eq!(focus_target(&tree, &selection), FocusTarget::Root);
+
+        let mut selected = BTreeSet::new();
+        selected.insert(top_file);
+        selection.set_selected(selected, &visible);
+        assert!(selection.is_selected(top_file));
+        assert_eq!(selection.focus(), Some(top_file));
     }
 
     #[test]
