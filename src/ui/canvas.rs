@@ -1399,11 +1399,14 @@ fn draw_guides_and_connectors(
     for ring in &scene.rings {
         let center = scene.effective_center(ring.root).unwrap_or(ring.center);
         let active = drag.is_some_and(|drag| drag.refused_folder == Some(ring.folder));
+        let selected = scene.selected.contains(&ring.folder);
         let strong = drag.is_some_and(|drag| {
             drag.captured_folder == Some(ring.folder) || drag.target_folder == Some(ring.folder)
         });
         let color = if active {
             colors.error.with_alpha(0.75)
+        } else if selected {
+            colors.accent.with_alpha(0.8)
         } else if strong {
             colors.accent.with_alpha(0.55)
         } else {
@@ -1417,29 +1420,30 @@ fn draw_guides_and_connectors(
             let pixel_gap = 14.0 / radius.max(1.0);
             pixel_gap.min(ring.sector_width * 0.25)
         };
+        let arc_start = ring.reference_angle + gap_angle / 2.0;
+        let arc_end = ring.reference_angle + ring.sector_width.min(TAU) - gap_angle / 2.0;
         set_source(cr, &color);
-        cr.set_line_width(if strong || active { 2.5 } else { 1.0 });
+        cr.set_line_width(if strong || selected || active {
+            2.5
+        } else {
+            1.0
+        });
         if full_circle {
             cr.arc(center.x, center.y, radius, 0.0, TAU);
         } else {
-            cr.arc(
-                center.x,
-                center.y,
-                radius,
-                ring.reference_angle + gap_angle / 2.0,
-                ring.reference_angle + ring.sector_width.min(TAU) - gap_angle / 2.0,
-            );
+            cr.arc(center.x, center.y, radius, arc_start, arc_end);
         }
         let _ = cr.stroke();
         if !full_circle {
             let tick = 7.0;
             let inner = (radius - tick).max(0.0);
             let outer = radius + tick;
-            cr.set_line_width(if strong || active { 2.0 } else { 1.2 });
-            for boundary in [
-                ring.reference_angle,
-                ring.reference_angle + ring.sector_width.min(TAU),
-            ] {
+            cr.set_line_width(if strong || selected || active {
+                2.0
+            } else {
+                1.2
+            });
+            for boundary in [arc_start, arc_end] {
                 cr.move_to(
                     center.x + inner * boundary.cos(),
                     center.y + inner * boundary.sin(),

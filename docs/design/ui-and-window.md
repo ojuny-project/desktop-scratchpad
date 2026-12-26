@@ -65,7 +65,7 @@ The canvas is one custom `gtk::Widget` subclass. It does not create a child GTK 
 ### Paint order
 
 1. Theme surface background.
-2. Subtle ring guides for expanded folders. Guides become stronger for the captured folder and target folder during a drag.
+2. Subtle ring guides for expanded folders. Guides become stronger for selected folders, the captured folder, and the target folder during a drag. Adjacent ring wedges keep a clear angular gap and do not share boundary ticks.
 3. One radial connector stem from each expanded folder's footprint edge to the midpoint of its ring segment. Stems use theme border or accent colors for active/selected branches and never paint over node footprints.
 4. Node footprints in stable paint order: resting nodes first, selected nodes above them, the active dragged preview above all.
 5. Selection outlines and focus indication.

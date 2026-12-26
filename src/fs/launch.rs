@@ -162,28 +162,96 @@ pub fn launch_workspace_folder(
 pub fn launch_folder_in_new_window(path: &Path) -> Result<(), LaunchError> {
     let uri = file_uri_for_path(path)?;
     if let Some(application) = gio::AppInfo::default_for_type("inode/directory", false) {
+        if let Some(arguments) = desktop_new_window_action_argv(&application, &uri) {
+            spawn_command(arguments, &uri)?;
+            return Ok(());
+        }
         let executable = application.executable();
         let program = executable
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or_default();
         if let Some(arguments) = new_window_arguments(program) {
-            match std::process::Command::new(&executable)
-                .args(arguments)
-                .arg(&uri)
-                .spawn()
-            {
-                Ok(_) => return Ok(()),
-                Err(error) => {
-                    return Err(LaunchError::LaunchFailed {
-                        uri,
-                        cause: error.to_string(),
-                    });
-                }
-            }
+            let command = std::iter::once(executable.to_string_lossy().into_owned())
+                .chain(arguments.iter().map(|argument| (*argument).to_string()))
+                .chain(std::iter::once(uri.clone()))
+                .collect();
+            spawn_command(command, &uri)?;
+            return Ok(());
         }
     }
     launch_uri(&uri)
+}
+
+fn desktop_new_window_action_argv(application: &gio::AppInfo, uri: &str) -> Option<Vec<String>> {
+    let desktop = application.downcast_ref::<gio::DesktopAppInfo>()?;
+    let action = desktop
+        .list_actions()
+        .into_iter()
+        .find(|action| action.as_str() == "new-window")?;
+    let filename = desktop.filename()?;
+    let contents = std::fs::read_to_string(filename).ok()?;
+    desktop_action_argv(&contents, action.as_str(), uri)
+}
+
+fn desktop_action_argv(contents: &str, action: &str, uri: &str) -> Option<Vec<String>> {
+    let key_file = glib::KeyFile::new();
+    key_file
+        .load_from_data(contents, glib::KeyFileFlags::NONE)
+        .ok()?;
+    let group = format!("Desktop Action {action}");
+    let exec = key_file.string(&group, "Exec").ok()?;
+    desktop_exec_argv(&exec, uri)
+}
+
+fn desktop_exec_argv(exec: &str, uri: &str) -> Option<Vec<String>> {
+    let tokens = glib::shell_parse_argv(exec).ok()?;
+    let mut argv = Vec::with_capacity(tokens.len() + 1);
+    let mut inserted_uri = false;
+    for token in tokens {
+        let token = token.into_string().ok()?;
+        let mut expanded = String::new();
+        let mut chars = token.chars();
+        while let Some(character) = chars.next() {
+            if character != '%' {
+                expanded.push(character);
+                continue;
+            }
+            match chars.next()? {
+                '%' => expanded.push('%'),
+                'u' | 'U' | 'f' | 'F' => {
+                    expanded.push_str(uri);
+                    inserted_uri = true;
+                }
+                _ => {}
+            }
+        }
+        argv.push(expanded);
+    }
+    if argv.is_empty() {
+        return None;
+    }
+    if !inserted_uri {
+        argv.push(uri.to_string());
+    }
+    Some(argv)
+}
+
+fn spawn_command(argv: Vec<String>, uri: &str) -> Result<(), LaunchError> {
+    let Some((program, arguments)) = argv.split_first() else {
+        return Err(LaunchError::LaunchFailed {
+            uri: uri.to_string(),
+            cause: "empty launch command".to_string(),
+        });
+    };
+    std::process::Command::new(program)
+        .args(arguments)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| LaunchError::LaunchFailed {
+            uri: uri.to_string(),
+            cause: error.to_string(),
+        })
 }
 
 fn new_window_arguments(program: &str) -> Option<&'static [&'static str]> {
@@ -318,6 +386,35 @@ mod tests {
             launch_workspace_folder(fixture.path(), "missing"),
             Err(LaunchError::MissingFile(_))
         ));
+    }
+
+    #[test]
+    fn desktop_new_window_action_replaces_uri_placeholders() {
+        let desktop = "[Desktop Entry]\nType=Application\nExec=dfiles open %U\nActions=new-window;\n\n[Desktop Action new-window]\nName=New Window\nExec=/nix/store/dfiles open --new-window %U\n";
+        let uri = "file:///tmp/workspace";
+        let argv = desktop_action_argv(desktop, "new-window", uri).unwrap();
+        assert_eq!(
+            argv,
+            vec![
+                "/nix/store/dfiles".to_string(),
+                "open".to_string(),
+                "--new-window".to_string(),
+                uri.to_string()
+            ]
+        );
+        assert_eq!(
+            desktop_exec_argv("dfiles --flag=%u", uri),
+            Some(vec!["dfiles".to_string(), format!("--flag={uri}")])
+        );
+        assert_eq!(
+            desktop_exec_argv("dfiles show", uri),
+            Some(vec![
+                "dfiles".to_string(),
+                "show".to_string(),
+                uri.to_string()
+            ])
+        );
+        assert!(desktop_action_argv(desktop, "missing", uri).is_none());
     }
 
     #[test]
