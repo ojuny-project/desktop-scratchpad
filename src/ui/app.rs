@@ -2903,9 +2903,7 @@ impl AppState {
     }
 
     fn trigger_open_workspace_folder(&mut self) {
-        let result = launch::file_uri_for_path(&self.workspace_root)
-            .and_then(|uri| launch::launch_uri(&uri));
-        if let Err(error) = result {
+        if let Err(error) = launch::launch_folder_in_new_window(&self.workspace_root) {
             self.show_operation_error("Open Workspace Folder", &error.to_string());
         }
     }
@@ -3684,18 +3682,16 @@ impl AppState {
         if self.inline.is_some() || self.closing || self.closed {
             return None;
         }
-        let pointer = self.window.canvas().screen_to_canvas(Point::new(x, y));
-        if let CanvasHit::Node(node) = self.window.canvas().hit_test_canvas(pointer) {
-            if self.interaction.selection().is_empty() {
-                self.interaction.selection_mut().select_only(node);
-            }
-            if !self.interaction.is_dragging() && self.interaction.pending_node().is_none() {
-                let scene = self.drag_scene();
-                self.interaction.press(&scene, Some(node), pointer, false);
-            }
-        } else if self.interaction.selection().is_empty() {
+        let Some(PressAction::Node(pressed_node)) = self.press.as_ref().map(|press| press.action)
+        else {
+            return None;
+        };
+        if !self.interaction.selection().is_selected(pressed_node)
+            && self.interaction.pending_node() != Some(pressed_node)
+        {
             return None;
         }
+        let pointer = self.window.canvas().screen_to_canvas(Point::new(x, y));
         let selected: Vec<NodeId> = self
             .interaction
             .selection()

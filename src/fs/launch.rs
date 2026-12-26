@@ -159,6 +159,41 @@ pub fn launch_workspace_folder(
     launch_uri(&uri)
 }
 
+pub fn launch_folder_in_new_window(path: &Path) -> Result<(), LaunchError> {
+    let uri = file_uri_for_path(path)?;
+    if let Some(application) = gio::AppInfo::default_for_type("inode/directory", false) {
+        let executable = application.executable();
+        let program = executable
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default();
+        if let Some(arguments) = new_window_arguments(program) {
+            match std::process::Command::new(&executable)
+                .args(arguments)
+                .arg(&uri)
+                .spawn()
+            {
+                Ok(_) => return Ok(()),
+                Err(error) => {
+                    return Err(LaunchError::LaunchFailed {
+                        uri,
+                        cause: error.to_string(),
+                    });
+                }
+            }
+        }
+    }
+    launch_uri(&uri)
+}
+
+fn new_window_arguments(program: &str) -> Option<&'static [&'static str]> {
+    match program {
+        "nautilus" | "dolphin" | "thunar" | "nemo" => Some(&["--new-window"]),
+        "pcmanfm" => Some(&["--new-win"]),
+        _ => None,
+    }
+}
+
 pub fn launch_uri(uri: &str) -> Result<(), LaunchError> {
     launch_uri_with(uri, |requested| {
         gio::AppInfo::launch_default_for_uri(requested, None::<&gio::AppLaunchContext>)
@@ -282,6 +317,19 @@ mod tests {
             launch_workspace_folder(fixture.path(), "missing"),
             Err(LaunchError::MissingFile(_))
         ));
+    }
+
+    #[test]
+    fn new_window_arguments_cover_known_file_browsers_and_skip_unknown() {
+        assert_eq!(
+            new_window_arguments("nautilus"),
+            Some(&["--new-window"][..])
+        );
+        assert_eq!(new_window_arguments("dolphin"), Some(&["--new-window"][..]));
+        assert_eq!(new_window_arguments("thunar"), Some(&["--new-window"][..]));
+        assert_eq!(new_window_arguments("nemo"), Some(&["--new-window"][..]));
+        assert_eq!(new_window_arguments("pcmanfm"), Some(&["--new-win"][..]));
+        assert_eq!(new_window_arguments("unknown-browser"), None);
     }
 
     #[test]

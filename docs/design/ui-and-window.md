@@ -50,7 +50,7 @@ Start side:
 End side:
 
 - Recenter button with a target-style icon and tooltip. Always available.
-- Open Workspace Folder button with a folder icon and tooltip, launching the workspace root in the system file browser. Always available.
+- Open Workspace Folder button with a folder icon and tooltip, launching the workspace root in a new system file-browser window, using new-window flags for known file managers and falling back to the default URI launch. Always available.
 - Zoom control group: zoom-out button, percentage label/button that resets to 100%, zoom-in button. Buttons disable at the zoom limits.
 - Copy Out button with tooltip. Disabled when selection is empty.
 - Save button with tooltip showing Ctrl+S.
