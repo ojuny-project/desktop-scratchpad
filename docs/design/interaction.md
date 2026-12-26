@@ -6,7 +6,7 @@ This document defines user input, selection, dragging, drop results, keyboard an
 
 The canvas widget owns keyboard focus while no inline entry or dialog is active. Text entries and dialogs consume their own keyboard input. Global shortcuts are installed as GTK application actions so they work when the canvas has focus; Delete, F2, Home, Escape, and Enter are handled by the canvas and context-specific controls.
 
-Pointer input on the canvas is mapped to canvas coordinates through the inverse view transform. Hit testing checks expand controls, icon rectangles, and rendered label text rectangles in paint order, with topmost nodes first. Clicks outside the icon or actual label text do not select or start dragging the node.
+Pointer input on the canvas is mapped to canvas coordinates through the inverse view transform. Hit testing checks expand controls and node interaction boxes in paint order, with topmost nodes first. Each interaction box is the union of the icon rectangle, rendered label text rectangle, and expand control for folders. Hovering shows the box with a subtle background and accent outline; clicks, drags, and context menus outside the box do not interact with the node.
 
 ## Selection
 
@@ -110,7 +110,7 @@ With no current-directory view, commands that create or insert entries use the f
 | Focused file | That file's containing folder, placing results as siblings. |
 | No selection or focus | Workspace root. |
 
-Right-clicking a folder offers `Paste Into Folder`, `New Folder Inside`, and `New File Inside`, which override the focus rule for those actions. It also offers `Open in File Browser`, which launches the folder path through the system default handler. Every node context menu includes `Properties`, a built-in dialog with MIME type, permissions, ownership, link count, device/inode, and timestamps. A separate `Properties in File Manager` item invokes `org.freedesktop.FileManager1.ShowItemProperties` on the session bus so the user's desktop file manager can show its native properties view, and reports an error toast when that service is unavailable. Right-clicking empty canvas targets the root and offers `New Folder Here`, `New File Here`, `Paste at Root`, and `Recenter`, using the click position for a new top-level entry.
+Right-clicking a folder offers `Paste Into Folder`, `New Folder Inside`, and `New File Inside`, which override the focus rule for those actions. It also offers `Open in File Browser`, which launches the folder path through the system default handler. Right-clicking a ring segment targets the owning folder with the same create/paste actions even though the click is outside the folder node box. Every node context menu includes `Properties`, a built-in dialog with MIME type, permissions, ownership, link count, device/inode, and timestamps. Right-clicking empty canvas outside ring segments targets the root and offers `New Folder Here`, `New File Here`, `Paste at Root`, and `Recenter`, using the click position for a new top-level entry.
 
 ### New Folder and New File
 

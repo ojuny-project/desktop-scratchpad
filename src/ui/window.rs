@@ -193,6 +193,12 @@ impl MainWindow {
         zoom_group.append(&zoom_reset_button);
         zoom_group.append(&zoom_in_button);
 
+        let open_workspace_button = icon_button(
+            "folder-symbolic",
+            "Open Workspace Folder",
+            "win.open-workspace-folder",
+        );
+
         let copy_out_button = icon_button("folder-download-symbolic", "Copy Out", "win.copy-out");
         let save_button = icon_button("document-save-symbolic", "Save (Ctrl+S)", "win.save");
 
@@ -211,6 +217,7 @@ impl MainWindow {
         header_bar.pack_end(&copy_out_button);
         header_bar.pack_end(&zoom_group);
         header_bar.pack_end(&recenter_button);
+        header_bar.pack_end(&open_workspace_button);
 
         let toolbar_view = adw::ToolbarView::new();
         toolbar_view.add_top_bar(&header_bar);

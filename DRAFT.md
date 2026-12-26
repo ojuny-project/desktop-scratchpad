@@ -21,7 +21,7 @@ The application is intended to run inside an ojuny scratchpad. The scratchpad wr
 ## Canvas, panning, and recentering
 
 - The canvas is a continuous plane with positive and negative coordinates in both directions. There is no grid, no grid background, no snapping, and no Alt placement override.
-- Nodes have fixed footprints covering their icon and label. At rest, node footprints do not overlap. Pointer hit testing uses only the node's icon rectangle or its rendered label text rectangle; clicks in empty padding or label-box space outside those do not select or start dragging the node.
+- Nodes have fixed footprints covering their icon and label. At rest, node footprints do not overlap. Pointer hit testing uses each node's visible interaction box, the union of its icon, rendered label text, and expand control for folders; hovering that box makes it subtly visible, and clicks or drags outside it do not interact with the node.
 - Connectors run from each expanded folder to the midpoint of its ring segment, one line per folder rather than one line per child. Ring segments are separated by visible angular gaps and radial ticks at their boundaries. Lines follow nodes continuously during movement.
 - Panning is available by dragging empty canvas with the primary button, dragging with the middle button, Space plus primary-button drag anywhere, and scrolling with the wheel or touchpad while Ctrl is not held. Pan offsets are never clamped.
 - Zoom is available with Ctrl plus wheel or touchpad scroll, touchpad pinch, Ctrl+plus, Ctrl+minus, Ctrl+0 to reset to 100%, and toolbar zoom controls.
@@ -79,7 +79,8 @@ The application is intended to run inside an ojuny scratchpad. The scratchpad wr
 - Clicking a node selects only that node. Ctrl-click toggles a node in the selection. Ctrl+A selects all visible nodes. Clicking empty canvas clears the selection.
 - Dragging an unselected node selects it before the drag begins. Dragging a selected node moves the whole selection.
 - Right-clicking a node opens its context menu. Right-clicking a selected node keeps the multi-selection. Right-clicking empty canvas opens the canvas context menu.
-- Folder context menus offer Open in File Browser. Every node context menu offers Properties, a built-in dialog with name, kind, MIME type, workspace path, filesystem location, size or direct-entry count, permissions, owner/group IDs, link count, device/inode, and modified/accessed/created times when available. A separate Properties in File Manager action asks the desktop file manager through the standard `org.freedesktop.FileManager1.ShowItemProperties` D-Bus method and reports when no file manager supports it.
+- Right-clicking a ring segment opens a menu targeting the folder that owns that segment, offering New Folder Inside, New File Inside, Paste Into Folder, and Recenter. Right-clicking empty canvas outside ring segments targets the root.
+- Folder context menus offer Open in File Browser. Every node context menu offers Properties, a built-in dialog with name, kind, MIME type, workspace path, filesystem location, size or direct-entry count, permissions, owner/group IDs, link count, device/inode, and modified/accessed/created times when available.
 - Context menus also offer New File Here on empty canvas and New File Inside on folders, opening the same inline name entry with a default `New File.txt` name and numbered conflict suffix.
 - Context actions close the popover before advancing focus so inline editors open after focus returns.
 - A multi-item drag follows the same membership, capture, extraction, and drop rules for its entries. Selected siblings from the same ring move as an ordered block.

@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use gtk::gio;
 use gtk::gio::prelude::*;
 use gtk::glib;
-use gtk::glib::variant::ToVariant;
 
 use crate::core::tree::{resolve_within_root, PathError};
 
@@ -164,41 +163,6 @@ pub fn launch_uri(uri: &str) -> Result<(), LaunchError> {
     launch_uri_with(uri, |requested| {
         gio::AppInfo::launch_default_for_uri(requested, None::<&gio::AppLaunchContext>)
     })
-}
-
-pub fn show_file_manager_properties(paths: &[PathBuf]) -> Result<(), LaunchError> {
-    if paths.is_empty() {
-        return Ok(());
-    }
-    let uris: Vec<String> = paths
-        .iter()
-        .map(|path| file_uri_for_path(path))
-        .collect::<Result<Vec<_>, _>>()?;
-    let connection =
-        gio::bus_get_sync(gio::BusType::Session, None::<&gio::Cancellable>).map_err(|error| {
-            LaunchError::LaunchFailed {
-                uri: "org.freedesktop.FileManager1".to_string(),
-                cause: error.to_string(),
-            }
-        })?;
-    let arguments = (uris, String::new()).to_variant();
-    connection
-        .call_sync(
-            Some("org.freedesktop.FileManager1"),
-            "/org/freedesktop/FileManager1",
-            "org.freedesktop.FileManager1",
-            "ShowItemProperties",
-            Some(&arguments),
-            None,
-            gio::DBusCallFlags::NONE,
-            2500,
-            None::<&gio::Cancellable>,
-        )
-        .map(|_| ())
-        .map_err(|error| LaunchError::LaunchFailed {
-            uri: "file manager properties".to_string(),
-            cause: error.to_string(),
-        })
 }
 
 fn launch_uri_with<F>(uri: &str, launch: F) -> Result<(), LaunchError>

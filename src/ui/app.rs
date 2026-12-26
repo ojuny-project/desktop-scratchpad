@@ -829,14 +829,14 @@ impl AppState {
         });
         for (name, action) in &self.context_actions {
             let enabled = match name.as_str() {
-                "ctx-recenter" => true,
+                "ctx-recenter" | "open-workspace-folder" => true,
                 "ctx-open" => !busy && context_node.is_some(),
                 "ctx-open-folder" => {
                     !busy
                         && context_node_data.is_some_and(|node| node.is_folder())
                         && context_node.is_some()
                 }
-                "ctx-properties" | "ctx-file-manager-properties" => !busy && context_node.is_some(),
+                "ctx-properties" => !busy && context_node.is_some(),
                 "ctx-expand" => !busy && context_node_data.is_some_and(|node| node.is_folder()),
                 "ctx-new-folder-inside" | "ctx-new-file-inside" | "ctx-paste-into" => {
                     !busy && folder_override.is_some() && self.inline.is_none()
@@ -2902,6 +2902,14 @@ impl AppState {
         }
     }
 
+    fn trigger_open_workspace_folder(&mut self) {
+        let result = launch::file_uri_for_path(&self.workspace_root)
+            .and_then(|uri| launch::launch_uri(&uri));
+        if let Err(error) = result {
+            self.show_operation_error("Open Workspace Folder", &error.to_string());
+        }
+    }
+
     fn trigger_properties(&mut self, node: NodeId) {
         let Some(data) = self.tree.node(node) else {
             return;
@@ -2966,21 +2974,6 @@ impl AppState {
         }
         let body = lines.join("\n");
         overlay::show_properties_dialog(self.window.window(), &body);
-    }
-
-    fn trigger_file_manager_properties(&mut self, node: NodeId) {
-        let Some(path) = self.absolute_path(node) else {
-            return;
-        };
-        if let Err(error) = launch::show_file_manager_properties(&[path]) {
-            self.window
-                .show_status_error(&format!("File manager properties unavailable: {error}"));
-            overlay::show_toast_with_timeout(
-                self.window.toast_overlay(),
-                "File manager properties unavailable",
-                4,
-            );
-        }
     }
 
     fn toggle_folder(&mut self, node: NodeId) {
@@ -3468,13 +3461,17 @@ impl AppState {
                 ));
             }
             CanvasHit::Empty => {
+                let ring_folder = self.ring_folder_at(canvas_point);
                 self.context = ContextState {
                     node: None,
-                    folder_override: None,
+                    folder_override: ring_folder,
                     click_canvas: Some(canvas_point),
                 };
                 self.refresh_ui();
-                let menu = self.build_empty_menu();
+                let menu = match ring_folder {
+                    Some(folder) => self.build_ring_menu(folder),
+                    None => self.build_empty_menu(),
+                };
                 if let Some(previous) = self.context_popover.take() {
                     if previous.parent().is_some() {
                         previous.popdown();
@@ -3535,10 +3532,17 @@ impl AppState {
             menu.append(Some("Move to Root"), Some("win.ctx-move-root"));
         }
         menu.append(Some("Properties"), Some("win.ctx-properties"));
-        menu.append(
-            Some("Properties in File Manager"),
-            Some("win.ctx-file-manager-properties"),
-        );
+        menu
+    }
+
+    fn build_ring_menu(&self, folder: NodeId) -> gio::Menu {
+        let menu = gio::Menu::new();
+        if self.tree.node(folder).is_some() {
+            menu.append(Some("New Folder Inside"), Some("win.ctx-new-folder-inside"));
+            menu.append(Some("New File Inside"), Some("win.ctx-new-file-inside"));
+            menu.append(Some("Paste Into Folder"), Some("win.ctx-paste-into"));
+        }
+        menu.append(Some("Recenter"), Some("win.ctx-recenter"));
         menu
     }
 
@@ -3814,15 +3818,7 @@ impl AppState {
         }
     }
 
-    fn drop_target_at(&self, point: Point) -> (Option<NodeId>, bool) {
-        match self.window.canvas().hit_test_canvas(point) {
-            CanvasHit::Node(node) | CanvasHit::ExpandControl(node) => {
-                if self.tree.node(node).is_some_and(|data| data.is_folder()) {
-                    return (Some(node), true);
-                }
-            }
-            CanvasHit::Empty => {}
-        }
+    fn ring_folder_at(&self, point: Point) -> Option<NodeId> {
         let capture_boundary = self.metrics.capture_boundary();
         let mut best: Option<(f64, NodeId)> = None;
         for &folder in self.layout.ring_radii.keys() {
@@ -3850,7 +3846,7 @@ impl AppState {
                 continue;
             }
             let relative = (direction.angle() - sector_start).rem_euclid(std::f64::consts::TAU);
-            let sector_margin = self.metrics.capture_boundary() / radius.max(1.0);
+            let sector_margin = capture_boundary / radius.max(1.0);
             if relative > sector_width + sector_margin
                 && relative < std::f64::consts::TAU - sector_margin
             {
@@ -3864,7 +3860,19 @@ impl AppState {
                 best = Some((radial_offset, folder));
             }
         }
-        if let Some((_, folder)) = best {
+        best.map(|(_, folder)| folder)
+    }
+
+    fn drop_target_at(&self, point: Point) -> (Option<NodeId>, bool) {
+        match self.window.canvas().hit_test_canvas(point) {
+            CanvasHit::Node(node) | CanvasHit::ExpandControl(node) => {
+                if self.tree.node(node).is_some_and(|data| data.is_folder()) {
+                    return (Some(node), true);
+                }
+            }
+            CanvasHit::Empty => {}
+        }
+        if let Some(folder) = self.ring_folder_at(point) {
             (Some(folder), false)
         } else {
             (None, false)
@@ -4097,14 +4105,6 @@ fn install_context_actions(app: &Rc<RefCell<AppState>>) {
             }),
         ),
         (
-            "ctx-file-manager-properties",
-            Box::new(|state| {
-                if let Some(node) = state.context.node {
-                    state.trigger_file_manager_properties(node);
-                }
-            }),
-        ),
-        (
             "ctx-expand",
             Box::new(|state| {
                 if let Some(node) = state.context.node {
@@ -4197,6 +4197,10 @@ fn install_context_actions(app: &Rc<RefCell<AppState>>) {
         (
             "ctx-recenter",
             Box::new(|state| state.window.canvas().recenter()),
+        ),
+        (
+            "open-workspace-folder",
+            Box::new(|state| state.trigger_open_workspace_folder()),
         ),
     ];
     for (name, callback) in entries {

@@ -35,19 +35,84 @@ impl IconCandidates {
     }
 }
 
+fn extension_content_type(path: &Path) -> Option<&'static str> {
+    let name = path.file_name()?.to_str()?.to_ascii_lowercase();
+    const TYPES: &[(&str, &str)] = &[
+        (".png", "image/png"),
+        (".jpg", "image/jpeg"),
+        (".jpeg", "image/jpeg"),
+        (".gif", "image/gif"),
+        (".webp", "image/webp"),
+        (".bmp", "image/bmp"),
+        (".tif", "image/tiff"),
+        (".tiff", "image/tiff"),
+        (".ico", "image/x-icon"),
+        (".svg", "image/svg+xml"),
+        (".avif", "image/avif"),
+        (".heic", "image/heic"),
+        (".heif", "image/heif"),
+        (".ppm", "image/x-portable-pixmap"),
+        (".pgm", "image/x-portable-graymap"),
+        (".pbm", "image/x-portable-bitmap"),
+        (".pnm", "image/x-portable-anymap"),
+        (".tga", "image/x-tga"),
+        (".qoi", "image/qoi"),
+        (".txt", "text/plain"),
+        (".md", "text/markdown"),
+        (".html", "text/html"),
+        (".htm", "text/html"),
+        (".css", "text/css"),
+        (".js", "text/javascript"),
+        (".json", "application/json"),
+        (".pdf", "application/pdf"),
+        (".zip", "application/zip"),
+        (".tar", "application/x-tar"),
+        (".gz", "application/gzip"),
+        (".xz", "application/x-xz"),
+        (".bz2", "application/x-bzip2"),
+        (".zst", "application/zstd"),
+        (".mp3", "audio/mpeg"),
+        (".wav", "audio/x-wav"),
+        (".ogg", "audio/ogg"),
+        (".mp4", "video/mp4"),
+        (".webm", "video/webm"),
+        (".mkv", "video/x-matroska"),
+    ];
+    TYPES
+        .iter()
+        .find(|(suffix, _)| name.ends_with(suffix))
+        .map(|(_, content_type)| *content_type)
+}
+
+fn usable_content_type(guessed: String, path: &Path, allow_extension_fallback: bool) -> String {
+    if allow_extension_fallback
+        && (guessed.is_empty()
+            || guessed == "application/x-zerosize"
+            || guessed == "application/octet-stream"
+            || gio::content_type_is_unknown(&guessed))
+    {
+        if let Some(content_type) = extension_content_type(path) {
+            return content_type.to_string();
+        }
+    }
+    guessed
+}
+
 pub fn content_type_for_path(relative_path: &str) -> String {
-    gio::content_type_guess(Some(Path::new(relative_path)), &[])
-        .0
-        .to_string()
+    let path = Path::new(relative_path);
+    let guessed = gio::content_type_guess(Some(path), &[0]).0.to_string();
+    usable_content_type(guessed, path, true)
 }
 
 pub fn content_type_for_file(path: &Path) -> String {
     let mut header = [0u8; 4096];
-    let data = File::open(path)
+    let length = File::open(path)
         .and_then(|mut file| file.read(&mut header))
-        .map(|length| &header[..length])
-        .unwrap_or(&[]);
-    gio::content_type_guess(Some(path), data).0.to_string()
+        .unwrap_or(0);
+    let guessed = gio::content_type_guess(Some(path), &header[..length])
+        .0
+        .to_string();
+    usable_content_type(guessed, path, length > 0)
 }
 
 pub fn content_type_description_for_file(path: &Path) -> Option<String> {
@@ -217,6 +282,16 @@ pub fn lookup_symbolic_icon(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn path_content_types_do_not_report_named_files_as_zero_size() {
+        assert_eq!(content_type_for_path("thumb.png"), "image/png");
+        assert_eq!(content_type_for_path("notes.txt"), "text/plain");
+        assert_eq!(content_type_for_path("doc.pdf"), "application/pdf");
+        assert!(is_image_path("thumb.png"));
+        assert!(is_image_path("photo.JPEG"));
+        assert!(!is_image_path("notes.txt"));
+    }
 
     #[test]
     fn folder_and_generic_file_candidates_prefer_full_color_then_symbolic() {

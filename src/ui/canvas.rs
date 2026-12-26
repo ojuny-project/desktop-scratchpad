@@ -415,14 +415,16 @@ fn hit_test_scene_with_label_sizes(
         {
             return CanvasHit::ExpandControl(id);
         }
-        if metrics.icon_rect(center).contains(point) {
-            return CanvasHit::Node(id);
-        }
         let (label_width, label_height) = label_size(node, metrics.label_width);
-        if metrics
-            .label_text_rect(center, label_width, label_height)
-            .contains(point)
-        {
+        let mut bounds = metrics.icon_rect(center).union(metrics.label_text_rect(
+            center,
+            label_width,
+            label_height,
+        ));
+        if node.kind == NodeKind::Folder && node.has_children {
+            bounds = bounds.union(metrics.expand_control_rect(center));
+        }
+        if bounds.contains(point) {
             return CanvasHit::Node(id);
         }
     }
@@ -1251,11 +1253,21 @@ fn draw_canvas(canvas: &Canvas, snapshot: &gtk::Snapshot) {
     }
 }
 
-fn content_rect_for(canvas: &Canvas, metrics: &CanvasMetrics, center: Point, name: &str) -> Rect {
-    let (label_width, label_height) = canvas.measured_label_size(name, metrics.label_width);
-    metrics
-        .icon_rect(center)
-        .union(metrics.label_text_rect(center, label_width, label_height))
+fn content_rect_for(
+    canvas: &Canvas,
+    metrics: &CanvasMetrics,
+    center: Point,
+    node: &CanvasNode,
+) -> Rect {
+    let (label_width, label_height) = canvas.measured_label_size(&node.name, metrics.label_width);
+    let mut bounds =
+        metrics
+            .icon_rect(center)
+            .union(metrics.label_text_rect(center, label_width, label_height));
+    if node.kind == NodeKind::Folder && node.has_children {
+        bounds = bounds.union(metrics.expand_control_rect(center));
+    }
+    bounds
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1293,11 +1305,11 @@ fn draw_node(
     }
 
     if selected || hovered || focused {
-        let rect = content_rect_for(canvas, metrics, center, &node.name);
+        let rect = content_rect_for(canvas, metrics, center, node);
         let background = if selected {
             colors.accent_bg.with_alpha(0.20)
         } else if hovered {
-            colors.foreground.with_alpha(0.08)
+            colors.foreground.with_alpha(0.12)
         } else {
             colors.foreground.with_alpha(0.05)
         };
@@ -1494,7 +1506,7 @@ fn draw_overlays(
             continue;
         };
         let center = scene.effective_center(id).unwrap_or(node.center);
-        let rect = content_rect_for(canvas, metrics, center, &node.name);
+        let rect = content_rect_for(canvas, metrics, center, node);
         if scene.selected.contains(&id) {
             set_source(cr, &colors.accent);
             cr.set_line_width(2.0);
@@ -1511,8 +1523,8 @@ fn draw_overlays(
             cr.set_dash(&[], 0.0);
         }
         if scene.hovered == Some(id) && !scene.selected.contains(&id) {
-            set_source(cr, &colors.border);
-            cr.set_line_width(1.0);
+            set_source(cr, &colors.accent.with_alpha(0.45));
+            cr.set_line_width(1.4);
             rounded_rect_path(cr, rect.expand(1.0), radius);
             let _ = cr.stroke();
         }
@@ -1550,7 +1562,7 @@ fn draw_overlays(
         if let Some(folder) = drag.refused_folder {
             if let Some(node) = scene.node(folder) {
                 let center = scene.effective_center(folder).unwrap_or(node.center);
-                let rect = content_rect_for(canvas, metrics, center, &node.name);
+                let rect = content_rect_for(canvas, metrics, center, node);
                 set_source(cr, &colors.error);
                 cr.set_line_width(2.5);
                 cr.set_dash(&[6.0, 4.0], 0.0);
@@ -1563,7 +1575,7 @@ fn draw_overlays(
             if let Some(folder) = drag.target_folder {
                 if let Some(node) = scene.node(folder) {
                     let center = scene.effective_center(folder).unwrap_or(node.center);
-                    let rect = content_rect_for(canvas, metrics, center, &node.name);
+                    let rect = content_rect_for(canvas, metrics, center, node);
                     set_source(cr, &colors.accent);
                     cr.set_line_width(2.5);
                     rounded_rect_path(cr, rect.expand(2.0), radius);
