@@ -237,22 +237,31 @@ impl InlineEntryHandle {
                 if context.callback.borrow().is_none() {
                     return;
                 }
-                match mode {
-                    InlineEntryMode::NewFolder | InlineEntryMode::NewFile => cancel(),
-                    InlineEntryMode::Rename => {
-                        let text = context.entry.text().to_string();
-                        match validator(&text) {
-                            Ok(()) => try_commit(),
-                            Err(message) => {
-                                context.set_error(&message);
-                                let entry = context.entry.clone();
-                                let _ = glib::idle_add_local_once(move || {
-                                    entry.grab_focus();
-                                });
+                let context = context.clone();
+                let validator = validator.clone();
+                let try_commit = try_commit.clone();
+                let cancel = cancel.clone();
+                glib::idle_add_local_once(move || {
+                    if context.callback.borrow().is_none() {
+                        return;
+                    }
+                    match mode {
+                        InlineEntryMode::NewFolder | InlineEntryMode::NewFile => cancel(),
+                        InlineEntryMode::Rename => {
+                            let text = context.entry.text().to_string();
+                            match validator(&text) {
+                                Ok(()) => try_commit(),
+                                Err(message) => {
+                                    context.set_error(&message);
+                                    let entry = context.entry.clone();
+                                    let _ = glib::idle_add_local_once(move || {
+                                        entry.grab_focus();
+                                    });
+                                }
                             }
                         }
                     }
-                }
+                });
             });
             entry.add_controller(focus_controller);
         }

@@ -1315,9 +1315,7 @@ fn draw_node(
 
     let icon_rect = metrics.icon_rect(center);
     let icon_size = icon_rect.width().round().max(1.0) as i32;
-    let thumbnail = if node.kind == NodeKind::File
-        && icons::content_type_for_path(&node.relative_path).starts_with("image/")
-    {
+    let thumbnail = if node.kind == NodeKind::File && icons::is_image_path(&node.relative_path) {
         canvas.cached_thumbnail(workspace_root, &node.relative_path, icon_size, scale)
     } else {
         None
@@ -1773,6 +1771,24 @@ mod tests {
             paint_order(&nodes, &selected, &dragged),
             vec![NodeId::new(3), NodeId::new(1), NodeId::new(2)]
         );
+    }
+
+    #[test]
+    fn gdk_pixbuf_loads_png_files_for_thumbnails() {
+        let path = std::env::temp_dir().join(format!(
+            "desktop-scratchpad-thumbnail-test-{}.png",
+            std::process::id()
+        ));
+        let source =
+            gdk::gdk_pixbuf::Pixbuf::new(gdk::gdk_pixbuf::Colorspace::Rgb, true, 8, 4, 4).unwrap();
+        source.savev(&path, "png", &[]).unwrap();
+        let loaded = gdk::gdk_pixbuf::Pixbuf::from_file_at_scale(&path, 32, 32, true).unwrap();
+        let texture = gdk::Texture::for_pixbuf(&loaded);
+        assert!(texture.width() > 0 && texture.height() > 0);
+        assert!(icons::is_image_path("thumb.png"));
+        assert!(icons::is_image_path("photo.JPEG"));
+        assert!(!icons::is_image_path("notes.txt"));
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

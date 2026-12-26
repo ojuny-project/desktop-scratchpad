@@ -836,7 +836,7 @@ impl AppState {
                         && context_node_data.is_some_and(|node| node.is_folder())
                         && context_node.is_some()
                 }
-                "ctx-properties" => !busy && context_node.is_some(),
+                "ctx-properties" | "ctx-file-manager-properties" => !busy && context_node.is_some(),
                 "ctx-expand" => !busy && context_node_data.is_some_and(|node| node.is_folder()),
                 "ctx-new-folder-inside" | "ctx-new-file-inside" | "ctx-paste-into" => {
                     !busy && folder_override.is_some() && self.inline.is_none()
@@ -2907,11 +2907,6 @@ impl AppState {
             return;
         };
         let absolute_path = self.absolute_path(node);
-        if let Some(path) = &absolute_path {
-            if launch::show_file_manager_properties(std::slice::from_ref(path)).is_ok() {
-                return;
-            }
-        }
         let name = data.name.clone();
         let kind = if data.is_folder() { "Folder" } else { "File" };
         let relative = data.relative_path.clone();
@@ -2919,8 +2914,15 @@ impl AppState {
             .as_ref()
             .map(|path| path.display().to_string())
             .unwrap_or_else(|| "Unavailable".to_string());
-        let content_type = icons::content_type_description_for_path(&relative)
-            .unwrap_or_else(|| "Unknown".to_string());
+        let content_type = if data.is_folder() {
+            "Folder".to_string()
+        } else {
+            absolute_path
+                .as_ref()
+                .and_then(|path| icons::content_type_description_for_file(path))
+                .or_else(|| icons::content_type_description_for_path(&relative))
+                .unwrap_or_else(|| "Unknown".to_string())
+        };
         let mut lines = vec![
             format!("Name: {name}"),
             format!("Kind: {kind}"),
@@ -2964,6 +2966,21 @@ impl AppState {
         }
         let body = lines.join("\n");
         overlay::show_properties_dialog(self.window.window(), &body);
+    }
+
+    fn trigger_file_manager_properties(&mut self, node: NodeId) {
+        let Some(path) = self.absolute_path(node) else {
+            return;
+        };
+        if let Err(error) = launch::show_file_manager_properties(&[path]) {
+            self.window
+                .show_status_error(&format!("File manager properties unavailable: {error}"));
+            overlay::show_toast_with_timeout(
+                self.window.toast_overlay(),
+                "File manager properties unavailable",
+                4,
+            );
+        }
     }
 
     fn toggle_folder(&mut self, node: NodeId) {
@@ -3518,6 +3535,10 @@ impl AppState {
             menu.append(Some("Move to Root"), Some("win.ctx-move-root"));
         }
         menu.append(Some("Properties"), Some("win.ctx-properties"));
+        menu.append(
+            Some("Properties in File Manager"),
+            Some("win.ctx-file-manager-properties"),
+        );
         menu
     }
 
@@ -4072,6 +4093,14 @@ fn install_context_actions(app: &Rc<RefCell<AppState>>) {
             Box::new(|state| {
                 if let Some(node) = state.context.node {
                     state.trigger_properties(node);
+                }
+            }),
+        ),
+        (
+            "ctx-file-manager-properties",
+            Box::new(|state| {
+                if let Some(node) = state.context.node {
+                    state.trigger_file_manager_properties(node);
                 }
             }),
         ),

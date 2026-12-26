@@ -1,3 +1,5 @@
+use std::fs::File;
+use std::io::Read;
 use std::path::Path;
 
 use gtk::gio;
@@ -37,6 +39,47 @@ pub fn content_type_for_path(relative_path: &str) -> String {
     gio::content_type_guess(Some(Path::new(relative_path)), &[])
         .0
         .to_string()
+}
+
+pub fn content_type_for_file(path: &Path) -> String {
+    let mut header = [0u8; 4096];
+    let data = File::open(path)
+        .and_then(|mut file| file.read(&mut header))
+        .map(|length| &header[..length])
+        .unwrap_or(&[]);
+    gio::content_type_guess(Some(path), data).0.to_string()
+}
+
+pub fn content_type_description_for_file(path: &Path) -> Option<String> {
+    let content_type = content_type_for_file(path);
+    if content_type.is_empty() || gio::content_type_is_unknown(&content_type) {
+        return None;
+    }
+    let description = gio::content_type_get_description(&content_type);
+    if description.is_empty() {
+        None
+    } else {
+        Some(description.to_string())
+    }
+}
+
+pub fn is_image_path(relative_path: &str) -> bool {
+    if content_type_for_path(relative_path).starts_with("image/") {
+        return true;
+    }
+    let Some(name) = Path::new(relative_path)
+        .file_name()
+        .and_then(|name| name.to_str())
+    else {
+        return false;
+    };
+    let lower = name.to_ascii_lowercase();
+    [
+        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".ico", ".svg", ".avif",
+        ".heic", ".heif", ".ppm", ".pgm", ".pbm", ".pnm", ".tga", ".qoi",
+    ]
+    .iter()
+    .any(|suffix| lower.ends_with(suffix))
 }
 
 pub fn content_type_description_for_path(relative_path: &str) -> Option<String> {
