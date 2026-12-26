@@ -65,7 +65,7 @@ The canvas is one custom `gtk::Widget` subclass. It does not create a child GTK 
 
 1. Theme surface background.
 2. Subtle ring guides for expanded folders. Guides become stronger for the captured folder and target folder during a drag.
-3. Connector lines from parent footprint edge to child footprint edge. Lines use theme border or muted foreground colors, with selected or dragged branches using accent color. Lines never paint over node footprints.
+3. One radial connector stem from each expanded folder's footprint edge to the midpoint of its ring segment. Stems use theme border or accent colors for active/selected branches and never paint over node footprints.
 4. Node footprints in stable paint order: resting nodes first, selected nodes above them, the active dragged preview above all.
 5. Selection outlines and focus indication.
 6. Insertion markers and ring slot previews for drag operations.
@@ -75,7 +75,7 @@ The canvas is one custom `gtk::Widget` subclass. It does not create a child GTK 
 
 Each node displays:
 
-- A file or folder icon resolved from the active GTK icon theme using the standard GIO entry icon or content-type icon names used by GTK file managers. Canvas nodes use the theme's normal full-color file and folder icons; symbolic variants are used only as a fallback when the active theme does not provide the named icon.
+- A file or folder icon resolved from the active GTK icon theme using the standard GIO entry icon or content-type icon names used by GTK file managers. Canvas nodes use the theme's normal full-color file and folder icons; symbolic variants are used only as a fallback when the active theme does not provide the named icon. Decodable image files draw an aspect-preserving thumbnail in the icon box instead, with the themed icon as fallback.
 - A single-line label below the icon, ellipsized at the footprint label width. The full name is available through a tooltip.
 - A subtle background or outline derived from theme colors when hovered, selected, or focused.
 - A small expand or collapse control on folders with children. It reflects expanded state and remains visible for keyboard and pointer access.

@@ -57,7 +57,7 @@ Two nodes are clear when `|dx| >= clear_x` or `|dy| >= clear_y`. Each `R_d` is a
 - When a folder has multiple children, their weighted shares use the full parent sector. A folder's sector is partitioned among its own children on the next ring by the same weighted rule, and each grandchild center sits at the middle angle of its sub-share.
 - Multiple expanded subfolders occupy separate radial segments of the same deeper ring. This recursion repeats for nested subfolders. Angular order follows child order counterclockwise.
 
-Layout records for each folder with visible children: the ring center (the structure root position), the children ring radius, the folder's sector start angle, and its sector width. Child slot angles are the centers of weighted sub-sectors inside that sector. Ring guides leave a small angular gap and draw radial tick marks at sector boundaries so segments are visible.
+Layout records for each folder with visible children: the ring center (the structure root position), the children ring radius, the folder's sector start angle, and its sector width. Child slot angles are the centers of weighted sub-sectors inside that sector. Ring guides leave a clear angular gap and draw radial tick marks at sector boundaries so segments are visible. Each folder draws one radial stem from its footprint edge to the midpoint of its ring segment instead of an individual connector to every child.
 
 ### Child order and insertion
 

@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::path::PathBuf;
 use std::sync::OnceLock;
+use std::time::UNIX_EPOCH;
 
 use gtk::gdk;
 use gtk::glib;
@@ -158,12 +159,16 @@ impl CanvasMetrics {
         self.node.footprint_rect(center)
     }
 
-    pub fn content_rect(&self, center: Point, label_width: f64) -> Rect {
-        let width = (self.icon_size.max(label_width) + 2.0 * self.padding)
-            .min(self.node.footprint_width)
-            .max(1.0);
-        let height = (self.node.footprint_height - self.padding).max(1.0);
-        Rect::from_center_size(center, width, height)
+    pub fn label_text_rect(&self, center: Point, text_width: f64, text_height: f64) -> Rect {
+        let label_rect = self.label_rect(center);
+        let width = text_width.min(label_rect.width()).max(1.0);
+        let height = text_height.min(label_rect.height()).max(1.0);
+        let top = label_rect.min.y + ((label_rect.height() - height) / 2.0).max(0.0);
+        Rect::from_center_size(
+            Point::new(label_rect.center().x, top + height / 2.0),
+            width,
+            height,
+        )
     }
 
     pub fn icon_rect(&self, center: Point) -> Rect {
@@ -392,11 +397,11 @@ pub fn hit_test_scene(scene: &CanvasScene, metrics: &NodeMetrics, point: Point) 
     CanvasHit::Empty
 }
 
-fn hit_test_scene_with_label_widths(
+fn hit_test_scene_with_label_sizes(
     scene: &CanvasScene,
     metrics: &CanvasMetrics,
     point: Point,
-    label_width: impl Fn(&CanvasNode, f64) -> f64,
+    label_size: impl Fn(&CanvasNode, f64) -> (f64, f64),
 ) -> CanvasHit {
     let order = scene.paint_order();
     for id in order.into_iter().rev() {
@@ -410,8 +415,14 @@ fn hit_test_scene_with_label_widths(
         {
             return CanvasHit::ExpandControl(id);
         }
-        let label_width = label_width(node, metrics.label_width);
-        if metrics.content_rect(center, label_width).contains(point) {
+        if metrics.icon_rect(center).contains(point) {
+            return CanvasHit::Node(id);
+        }
+        let (label_width, label_height) = label_size(node, metrics.label_width);
+        if metrics
+            .label_text_rect(center, label_width, label_height)
+            .contains(point)
+        {
             return CanvasHit::Node(id);
         }
     }
@@ -531,10 +542,20 @@ impl Default for CanvasState {
 mod imp {
     use super::*;
 
+    #[derive(Clone)]
+    pub(crate) struct ThumbnailCacheEntry {
+        pub(crate) length: u64,
+        pub(crate) modified_nanos: u128,
+        pub(crate) size: i32,
+        pub(crate) scale: i32,
+        pub(crate) texture: Option<gdk::Texture>,
+    }
+
     #[derive(Default)]
     pub struct Canvas {
         pub(crate) state: RefCell<CanvasState>,
         pub icon_cache: RefCell<HashMap<String, gtk::IconPaintable>>,
+        pub(crate) thumbnail_cache: RefCell<HashMap<String, ThumbnailCacheEntry>>,
         pub settings_connected: Cell<bool>,
     }
 
@@ -882,25 +903,29 @@ impl Canvas {
     pub fn hit_test_screen(&self, screen: Point) -> CanvasHit {
         let state = self.imp().state.borrow();
         let canvas_point = state.view.screen_to_canvas(screen);
-        hit_test_scene_with_label_widths(
+        hit_test_scene_with_label_sizes(
             &state.scene,
             &state.metrics,
             canvas_point,
-            |node, max_width| self.measured_label_width(&node.name, max_width),
+            |node, max_width| self.measured_label_size(&node.name, max_width),
         )
     }
 
     pub fn hit_test_canvas(&self, point: Point) -> CanvasHit {
         let state = self.imp().state.borrow();
-        hit_test_scene_with_label_widths(&state.scene, &state.metrics, point, |node, max_width| {
-            self.measured_label_width(&node.name, max_width)
+        hit_test_scene_with_label_sizes(&state.scene, &state.metrics, point, |node, max_width| {
+            self.measured_label_size(&node.name, max_width)
         })
     }
 
-    fn measured_label_width(&self, text: &str, max_width: f64) -> f64 {
+    fn measured_label_size(&self, text: &str, max_width: f64) -> (f64, f64) {
         let layout = self.create_pango_layout(Some(text));
-        let (width, _) = layout.pixel_size();
-        (width as f64).min(max_width)
+        layout.set_single_paragraph_mode(true);
+        let (width, height) = layout.pixel_size();
+        (
+            (width as f64).min(max_width).max(1.0),
+            (height as f64).max(1.0),
+        )
     }
 
     pub fn refresh_theme_metrics(&self) -> bool {
@@ -948,6 +973,44 @@ impl Canvas {
         let icon = icons::lookup_node_icon(theme, kind, relative_path, size, scale);
         self.imp().icon_cache.borrow_mut().insert(key, icon.clone());
         icon
+    }
+
+    fn cached_thumbnail(&self, relative_path: &str, size: i32, scale: i32) -> Option<gdk::Texture> {
+        let root = self.imp().state.borrow().workspace_root.clone()?;
+        let path = root.join(relative_path);
+        let metadata = std::fs::metadata(&path).ok()?;
+        let modified_nanos = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let key = path.to_string_lossy().into_owned();
+        if let Some(entry) = self.imp().thumbnail_cache.borrow().get(&key) {
+            if entry.length == metadata.len()
+                && entry.modified_nanos == modified_nanos
+                && entry.size == size
+                && entry.scale == scale
+            {
+                return entry.texture.clone();
+            }
+        }
+        let pixel_size = size.saturating_mul(scale).max(1);
+        let texture =
+            gdk::gdk_pixbuf::Pixbuf::from_file_at_scale(&path, pixel_size, pixel_size, true)
+                .ok()
+                .map(|pixbuf| gdk::Texture::for_pixbuf(&pixbuf));
+        self.imp().thumbnail_cache.borrow_mut().insert(
+            key,
+            imp::ThumbnailCacheEntry {
+                length: metadata.len(),
+                modified_nanos,
+                size,
+                scale,
+                texture: texture.clone(),
+            },
+        );
+        texture
     }
 
     fn cached_symbolic_icon(
@@ -1181,9 +1244,10 @@ fn draw_canvas(canvas: &Canvas, snapshot: &gtk::Snapshot) {
 }
 
 fn content_rect_for(canvas: &Canvas, metrics: &CanvasMetrics, center: Point, name: &str) -> Rect {
-    let layout = canvas.create_pango_layout(Some(name));
-    let (label_width, _) = layout.pixel_size();
-    metrics.content_rect(center, (label_width as f64).min(metrics.label_width))
+    let (label_width, label_height) = canvas.measured_label_size(name, metrics.label_width);
+    metrics
+        .icon_rect(center)
+        .union(metrics.label_text_rect(center, label_width, label_height))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1242,15 +1306,41 @@ fn draw_node(
 
     let icon_rect = metrics.icon_rect(center);
     let icon_size = icon_rect.width().round().max(1.0) as i32;
-    let icon =
-        canvas.cached_node_icon(icon_theme, node.kind, &node.relative_path, icon_size, scale);
-    snapshot.save();
-    snapshot.translate(&graphene::Point::new(
-        icon_rect.min.x as f32,
-        icon_rect.min.y as f32,
-    ));
-    icon.snapshot(snapshot, icon_rect.width(), icon_rect.height());
-    snapshot.restore();
+    let thumbnail = if node.kind == NodeKind::File
+        && icons::content_type_for_path(&node.relative_path).starts_with("image/")
+    {
+        canvas.cached_thumbnail(&node.relative_path, icon_size, scale)
+    } else {
+        None
+    };
+    if let Some(texture) = thumbnail {
+        let texture_width = texture.width().max(1) as f64;
+        let texture_height = texture.height().max(1) as f64;
+        let fit = (icon_rect.width() / texture_width).min(icon_rect.height() / texture_height);
+        let draw_width = (texture_width * fit).max(1.0);
+        let draw_height = (texture_height * fit).max(1.0);
+        let draw_rect = Rect::from_center_size(icon_rect.center(), draw_width, draw_height);
+        let bounds = graphene::Rect::new(
+            draw_rect.min.x as f32,
+            draw_rect.min.y as f32,
+            draw_rect.width() as f32,
+            draw_rect.height() as f32,
+        );
+        let rounded = gsk::RoundedRect::from_rect(bounds, (metrics.padding * 0.6).max(2.0) as f32);
+        snapshot.push_rounded_clip(&rounded);
+        snapshot.append_texture(&texture, &bounds);
+        snapshot.pop();
+    } else {
+        let icon =
+            canvas.cached_node_icon(icon_theme, node.kind, &node.relative_path, icon_size, scale);
+        snapshot.save();
+        snapshot.translate(&graphene::Point::new(
+            icon_rect.min.x as f32,
+            icon_rect.min.y as f32,
+        ));
+        icon.snapshot(snapshot, icon_rect.width(), icon_rect.height());
+        snapshot.restore();
+    }
 
     let label_rect = metrics.label_rect(center);
     let layout = canvas.create_pango_layout(Some(&node.name));
@@ -1305,8 +1395,8 @@ fn draw_guides_and_connectors(
         let gap_angle = if full_circle {
             0.0
         } else {
-            let pixel_gap = 7.0 / radius.max(1.0);
-            pixel_gap.min(ring.sector_width * 0.2)
+            let pixel_gap = 14.0 / radius.max(1.0);
+            pixel_gap.min(ring.sector_width * 0.25)
         };
         set_source(cr, &color);
         cr.set_line_width(if strong || active { 2.5 } else { 1.0 });
@@ -1344,36 +1434,40 @@ fn draw_guides_and_connectors(
         }
     }
 
-    for node in &scene.nodes {
-        let Some(parent_id) = node.parent else {
+    for ring in &scene.rings {
+        let Some(folder) = scene.node(ring.folder) else {
             continue;
         };
-        let Some(parent) = scene.node(parent_id) else {
-            continue;
-        };
-        let parent_center = scene.effective_center(parent_id).unwrap_or(parent.center);
-        let child_center = scene.effective_center(node.id).unwrap_or(node.center);
-        let curve = connector_curve(parent_center, child_center, &metrics.node);
-        let highlighted = branch_highlighted(scene, node.id);
-        let color = if highlighted {
-            colors.accent.with_alpha(0.9)
+        let folder_center = scene.effective_center(ring.folder).unwrap_or(folder.center);
+        let ring_center = scene.effective_center(ring.root).unwrap_or(ring.center);
+        let stem_angle = angle_around(ring_center, folder_center, ring.reference_angle);
+        let offset = Point::from_polar(ring.radius.max(0.0), stem_angle);
+        let target = Point::new(ring_center.x + offset.x, ring_center.y + offset.y);
+        let start = footprint_edge(folder_center, &metrics.node, target);
+        let strong = drag.is_some_and(|drag| {
+            drag.captured_folder == Some(ring.folder) || drag.target_folder == Some(ring.folder)
+        }) || branch_highlighted(scene, ring.folder);
+        let color = if strong {
+            colors.accent.with_alpha(0.85)
         } else {
             colors.border
         };
         set_source(cr, &color);
-        cr.set_line_width(if highlighted { 2.0 } else { 1.4 });
-        cr.move_to(curve.start.x, curve.start.y);
-        cr.curve_to(
-            curve.control1.x,
-            curve.control1.y,
-            curve.control2.x,
-            curve.control2.y,
-            curve.end.x,
-            curve.end.y,
-        );
+        cr.set_line_width(if strong { 1.8 } else { 1.3 });
+        cr.move_to(start.x, start.y);
+        cr.line_to(target.x, target.y);
         let _ = cr.stroke();
     }
     let _ = cr.restore();
+}
+
+fn angle_around(center: Point, point: Point, fallback: f64) -> f64 {
+    let direction = Point::new(point.x - center.x, point.y - center.y);
+    if direction.length() > f64::EPSILON {
+        direction.angle()
+    } else {
+        fallback
+    }
 }
 
 fn draw_overlays(
@@ -1687,13 +1781,16 @@ mod tests {
             .node
             .footprint_rect(center)
             .contains(outside_content));
-        assert!(!metrics.content_rect(center, 16.0).contains(outside_content));
+        assert!(!metrics.icon_rect(center).contains(outside_content));
+        assert!(!metrics
+            .label_text_rect(center, 16.0, 10.0)
+            .contains(outside_content));
         assert_eq!(
-            hit_test_scene_with_label_widths(&scene, &metrics, outside_content, |_, _| 16.0),
+            hit_test_scene_with_label_sizes(&scene, &metrics, outside_content, |_, _| (16.0, 10.0)),
             CanvasHit::Empty
         );
         assert_eq!(
-            hit_test_scene_with_label_widths(&scene, &metrics, center, |_, _| 16.0),
+            hit_test_scene_with_label_sizes(&scene, &metrics, center, |_, _| (16.0, 10.0)),
             CanvasHit::Node(file)
         );
     }

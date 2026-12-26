@@ -6,7 +6,7 @@ This document defines user input, selection, dragging, drop results, keyboard an
 
 The canvas widget owns keyboard focus while no inline entry or dialog is active. Text entries and dialogs consume their own keyboard input. Global shortcuts are installed as GTK application actions so they work when the canvas has focus; Delete, F2, Home, Escape, and Enter are handled by the canvas and context-specific controls.
 
-Pointer input on the canvas is mapped to canvas coordinates through the inverse view transform. Hit testing checks expand controls and node content bounds in paint order, with topmost nodes first. Content bounds cover the icon and the node's rendered label width plus padding, not the full layout footprint, so clicks outside the visible content miss the node.
+Pointer input on the canvas is mapped to canvas coordinates through the inverse view transform. Hit testing checks expand controls, icon rectangles, and rendered label text rectangles in paint order, with topmost nodes first. Clicks outside the icon or actual label text do not select or start dragging the node.
 
 ## Selection
 

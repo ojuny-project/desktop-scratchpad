@@ -21,12 +21,13 @@ The application is intended to run inside an ojuny scratchpad. The scratchpad wr
 ## Canvas, panning, and recentering
 
 - The canvas is a continuous plane with positive and negative coordinates in both directions. There is no grid, no grid background, no snapping, and no Alt placement override.
-- Nodes have fixed footprints covering their icon and label. At rest, node footprints do not overlap. Pointer hit testing uses the node's visible content bounds (icon and rendered label plus padding), not the full footprint rectangle.
-- Connections run from parent folders to their visible children and are drawn behind node footprints. Lines follow nodes continuously during movement.
+- Nodes have fixed footprints covering their icon and label. At rest, node footprints do not overlap. Pointer hit testing uses only the node's icon rectangle or its rendered label text rectangle; clicks in empty padding or label-box space outside those do not select or start dragging the node.
+- Connectors run from each expanded folder to the midpoint of its ring segment, one line per folder rather than one line per child. Ring segments are separated by visible angular gaps and radial ticks at their boundaries. Lines follow nodes continuously during movement.
 - Panning is available by dragging empty canvas with the primary button, dragging with the middle button, Space plus primary-button drag anywhere, and scrolling with the wheel or touchpad while Ctrl is not held. Pan offsets are never clamped.
 - Zoom is available with Ctrl plus wheel or touchpad scroll, touchpad pinch, Ctrl+plus, Ctrl+minus, Ctrl+0 to reset to 100%, and toolbar zoom controls.
 - Pointer zoom keeps the canvas point under the pointer stationary. Keyboard, reset, and toolbar zoom keep the viewport center stationary.
-- Zoom ranges from 25% to 400% and starts at 100%. Zoom scales the complete canvas rendering and hit testing, including icons, labels, lines, and footprints.
+- Zoom ranges from 25% to 400% and starts at 100%. Zoom scales the complete canvas rendering and hit testing, including icons, labels, lines, thumbnails, and footprints.
+- Image files render scaled aspect-preserving thumbnails inside the icon box when decodable; undecodable images and non-image files fall back to the theme content-type icon. Thumbnail caches key on path, size, scale, length, and modification time so external image edits refresh the preview.
 - Layout coordinates, anchors, ring geometry, and drag thresholds remain in canvas units and do not change with zoom. Zooming does not rearrange anything or mark the workspace as changed.
 - Zoom is session-only state and remains in effect while the scratchpad is hidden.
 - Recenter centers the bounding box of all visible nodes in the viewport. Descendants of collapsed folders are ignored.
