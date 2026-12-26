@@ -190,6 +190,7 @@ fn new_window_arguments(program: &str) -> Option<&'static [&'static str]> {
     match program {
         "nautilus" | "dolphin" | "thunar" | "nemo" => Some(&["--new-window"]),
         "pcmanfm" => Some(&["--new-win"]),
+        "dfiles" => Some(&["open", "--new-window"]),
         _ => None,
     }
 }
@@ -329,6 +330,10 @@ mod tests {
         assert_eq!(new_window_arguments("thunar"), Some(&["--new-window"][..]));
         assert_eq!(new_window_arguments("nemo"), Some(&["--new-window"][..]));
         assert_eq!(new_window_arguments("pcmanfm"), Some(&["--new-win"][..]));
+        assert_eq!(
+            new_window_arguments("dfiles"),
+            Some(&["open", "--new-window"][..])
+        );
         assert_eq!(new_window_arguments("unknown-browser"), None);
     }
 
