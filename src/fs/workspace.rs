@@ -1,12 +1,13 @@
 use std::fmt;
 use std::fs::{self, DirBuilder, File};
 use std::io::Read;
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::os::unix::fs::{symlink, DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const WORKSPACE_PREFIX: &str = "desktop-scratchpad.";
+pub const DOWNLOADS_LINK_NAME: &str = "scratchpad-link";
 
 const CREATION_ATTEMPTS: usize = 128;
 const OWNER_ONLY_DIRECTORY_MODE: u32 = 0o700;
@@ -26,6 +27,9 @@ pub enum WorkspaceError {
     CanonicalizeFailed { path: PathBuf, cause: String },
     CleanupUnsafe { path: PathBuf },
     CleanupFailed { path: PathBuf, cause: String },
+    DownloadsLinkOccupied { path: PathBuf },
+    DownloadsLinkCreateFailed { path: PathBuf, cause: String },
+    DownloadsLinkCleanupFailed { path: PathBuf, cause: String },
 }
 
 impl fmt::Display for WorkspaceError {
@@ -79,6 +83,21 @@ impl fmt::Display for WorkspaceError {
             Self::CleanupFailed { path, cause } => write!(
                 formatter,
                 "could not remove workspace directory {}: {cause}",
+                path.display()
+            ),
+            Self::DownloadsLinkOccupied { path } => write!(
+                formatter,
+                "could not create Downloads shortcut because {} already exists",
+                path.display()
+            ),
+            Self::DownloadsLinkCreateFailed { path, cause } => write!(
+                formatter,
+                "could not create Downloads shortcut {}: {cause}",
+                path.display()
+            ),
+            Self::DownloadsLinkCleanupFailed { path, cause } => write!(
+                formatter,
+                "could not remove Downloads shortcut {}: {cause}",
                 path.display()
             ),
         }
@@ -230,6 +249,72 @@ pub fn cleanup_workspace(root: &Path) -> Result<(), WorkspaceError> {
         path: root.to_path_buf(),
         cause: error.to_string(),
     })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DownloadsLink {
+    path: PathBuf,
+    target: PathBuf,
+}
+
+impl DownloadsLink {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn cleanup(&self) -> Result<(), WorkspaceError> {
+        match fs::symlink_metadata(&self.path) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                if fs::read_link(&self.path).ok().as_deref() != Some(self.target.as_path()) {
+                    return Ok(());
+                }
+                fs::remove_file(&self.path).map_err(|error| {
+                    WorkspaceError::DownloadsLinkCleanupFailed {
+                        path: self.path.clone(),
+                        cause: error.to_string(),
+                    }
+                })
+            }
+            Ok(_) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(WorkspaceError::DownloadsLinkCleanupFailed {
+                path: self.path.clone(),
+                cause: error.to_string(),
+            }),
+        }
+    }
+}
+
+pub fn create_downloads_link(
+    workspace_root: &Path,
+    home: &Path,
+) -> Result<Option<DownloadsLink>, WorkspaceError> {
+    let Some(downloads) = ["Downloads", "downloads"]
+        .into_iter()
+        .map(|name| home.join(name))
+        .find(|path| path.is_dir())
+    else {
+        return Ok(None);
+    };
+    let path = downloads.join(DOWNLOADS_LINK_NAME);
+    match fs::symlink_metadata(&path) {
+        Ok(_) => return Err(WorkspaceError::DownloadsLinkOccupied { path }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(WorkspaceError::DownloadsLinkCreateFailed {
+                path,
+                cause: error.to_string(),
+            });
+        }
+    }
+    symlink(workspace_root, &path).map_err(|error| WorkspaceError::DownloadsLinkCreateFailed {
+        path: path.clone(),
+        cause: error.to_string(),
+    })?;
+    Ok(Some(DownloadsLink {
+        path,
+        target: workspace_root.to_path_buf(),
+    }))
 }
 
 fn random_suffix() -> String {
@@ -439,5 +524,50 @@ mod tests {
 
         workspace.cleanup().unwrap();
         assert!(!root.exists());
+    }
+
+    #[test]
+    fn downloads_link_prefers_downloads_then_lowercase_and_cleans_up_only_its_own_target() {
+        let fixture = TempFixture::new("downloads-link");
+        let home = fixture.path().join("home");
+        let workspace = fixture.path().join("workspace");
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(&workspace).unwrap();
+
+        assert_eq!(create_downloads_link(&workspace, &home).unwrap(), None);
+
+        let lowercase = home.join("downloads");
+        fs::create_dir_all(&lowercase).unwrap();
+        let link = create_downloads_link(&workspace, &home).unwrap().unwrap();
+        assert_eq!(link.path(), lowercase.join(DOWNLOADS_LINK_NAME));
+        assert_eq!(fs::read_link(link.path()).unwrap(), workspace);
+        link.cleanup().unwrap();
+        assert!(fs::symlink_metadata(lowercase.join(DOWNLOADS_LINK_NAME)).is_err());
+
+        let uppercase = home.join("Downloads");
+        fs::create_dir_all(&uppercase).unwrap();
+        let link = create_downloads_link(&workspace, &home).unwrap().unwrap();
+        assert_eq!(link.path(), uppercase.join(DOWNLOADS_LINK_NAME));
+        link.cleanup().unwrap();
+
+        let replacement = fixture.path().join("replacement");
+        fs::create_dir_all(&replacement).unwrap();
+        let link = create_downloads_link(&workspace, &home).unwrap().unwrap();
+        fs::remove_file(link.path()).unwrap();
+        std::os::unix::fs::symlink(&replacement, link.path()).unwrap();
+        link.cleanup().unwrap();
+        assert_eq!(
+            fs::read_link(uppercase.join(DOWNLOADS_LINK_NAME)).unwrap(),
+            replacement
+        );
+
+        fs::remove_file(uppercase.join(DOWNLOADS_LINK_NAME)).unwrap();
+        fs::write(uppercase.join(DOWNLOADS_LINK_NAME), b"occupied").unwrap();
+        assert_eq!(
+            create_downloads_link(&workspace, &home),
+            Err(WorkspaceError::DownloadsLinkOccupied {
+                path: uppercase.join(DOWNLOADS_LINK_NAME)
+            })
+        );
     }
 }

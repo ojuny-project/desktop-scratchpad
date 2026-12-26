@@ -33,7 +33,7 @@ A close request can arrive from the window close control, compositor close actio
    - Discard continues closing without saving.
    - Cancel returns to the workspace.
 5. If the prompt is disabled, the workspace is clean, or the workspace is empty, continue closing without a prompt.
-6. Clear clipboard ownership markers, stop monitors, shut down the worker pool, and delete the temporary workspace directory recursively.
+6. Clear clipboard ownership markers, stop monitors, shut down the worker pool, remove the Downloads shortcut symlink if it still points to the workspace, and delete the temporary workspace directory recursively.
 7. Exit the GTK application.
 
 If cleanup of the workspace directory fails, the failure is reported on standard error. The process still exits. A workspace left behind by forced termination is not detected or deleted by a later launch.
@@ -82,6 +82,7 @@ Schema:
   "drag_in": "copy",
   "drag_out": "copy",
   "prompt_on_close": true,
+  "downloads_link": true,
   "workspace_parent": null
 }
 ```
@@ -91,6 +92,7 @@ Schema:
 | `drag_in` | `"copy"` or `"move"` | `"copy"` | Immediately to the next external drag-in. |
 | `drag_out` | `"copy"` or `"move"` | `"copy"` | Immediately to the next drag-out. |
 | `prompt_on_close` | boolean | `true` | Immediately to the next close request. |
+| `downloads_link` | boolean | `true` | Immediately creates or removes the `~/Downloads/scratchpad-link` (or `~/downloads/scratchpad-link`) symlink for the running workspace. |
 | `workspace_parent` | null, empty string, or absolute directory path | null | Next process launch. Never moves the current workspace. |
 
 Loading rules:
@@ -106,7 +108,7 @@ Saving rules:
 - Writes pretty-printed JSON to a temporary file in the config directory and renames it over the config file.
 - Creates the config directory when needed.
 - Settings changes are applied in memory before saving and remain active even if writing the config file fails; the write failure is shown as an error.
-- Settings written by the application contain all four keys.
+- Settings written by the application contain all five keys.
 
 ## Close prompt semantics
 

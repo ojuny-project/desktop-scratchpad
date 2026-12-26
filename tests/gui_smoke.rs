@@ -476,6 +476,7 @@ fn headless_gtk_smoke() {
                 "Ask before closing with unsaved items".to_string(),
                 "switch"
             ),
+            ("Create Downloads shortcut".to_string(), "switch"),
             ("Drag into workspace".to_string(), "combo"),
             ("Drag out of workspace".to_string(), "combo"),
             ("Workspace parent".to_string(), "entry"),

@@ -44,6 +44,7 @@ pub struct Config {
     pub drag_in: DragAction,
     pub drag_out: DragAction,
     pub prompt_on_close: bool,
+    pub downloads_link: bool,
     pub workspace_parent: Option<String>,
 }
 
@@ -53,6 +54,7 @@ impl Default for Config {
             drag_in: DragAction::Copy,
             drag_out: DragAction::Copy,
             prompt_on_close: true,
+            downloads_link: true,
             workspace_parent: None,
         }
     }
@@ -230,12 +232,14 @@ pub fn load_from_str(json: &str) -> LoadedConfig {
     let drag_in = parse_drag_action(&object, "drag_in", DragAction::Copy, &mut warnings);
     let drag_out = parse_drag_action(&object, "drag_out", DragAction::Copy, &mut warnings);
     let prompt_on_close = parse_bool(&object, "prompt_on_close", true, &mut warnings);
+    let downloads_link = parse_bool(&object, "downloads_link", true, &mut warnings);
     let workspace_parent = parse_workspace_parent(&object, &mut warnings);
     LoadedConfig {
         config: Config {
             drag_in,
             drag_out,
             prompt_on_close,
+            downloads_link,
             workspace_parent,
         },
         warnings,
@@ -315,6 +319,7 @@ impl Config {
             "drag_in": self.drag_in.as_str(),
             "drag_out": self.drag_out.as_str(),
             "prompt_on_close": self.prompt_on_close,
+            "downloads_link": self.downloads_link,
             "workspace_parent": self.workspace_parent.as_deref(),
         });
         let mut text = serde_json::to_string_pretty(&value)
@@ -532,7 +537,7 @@ mod tests {
     #[test]
     fn load_from_str_reads_schema_and_ignores_unknown_keys() {
         let loaded = load_from_str(
-            r#"{"drag_in":"move","drag_out":"move","prompt_on_close":false,"workspace_parent":"/tmp/scratch","extra":"ignored"}"#,
+            r#"{"drag_in":"move","drag_out":"move","prompt_on_close":false,"downloads_link":false,"workspace_parent":"/tmp/scratch","extra":"ignored"}"#,
         );
         assert!(loaded.warnings.is_empty());
         assert_eq!(
@@ -541,6 +546,7 @@ mod tests {
                 drag_in: DragAction::Move,
                 drag_out: DragAction::Move,
                 prompt_on_close: false,
+                downloads_link: false,
                 workspace_parent: Some("/tmp/scratch".to_string()),
             }
         );
@@ -560,16 +566,19 @@ mod tests {
     #[test]
     fn invalid_field_values_warn_and_fall_back_per_key() {
         let loaded = load_from_str(
-            r#"{"drag_in":3,"drag_out":"delete","prompt_on_close":"yes","workspace_parent":42,"unknown":true}"#,
+            r#"{"drag_in":3,"drag_out":"delete","prompt_on_close":"yes","downloads_link":7,"workspace_parent":42,"unknown":true}"#,
         );
         assert_eq!(loaded.config, Config::default());
-        assert_eq!(loaded.warnings.len(), 4);
+        assert_eq!(loaded.warnings.len(), 5);
         let messages: Vec<String> = loaded.warnings.iter().map(ToString::to_string).collect();
         assert!(messages.iter().any(|message| message.contains("drag_in")));
         assert!(messages.iter().any(|message| message.contains("drag_out")));
         assert!(messages
             .iter()
             .any(|message| message.contains("prompt_on_close")));
+        assert!(messages
+            .iter()
+            .any(|message| message.contains("downloads_link")));
         assert!(messages
             .iter()
             .any(|message| message.contains("workspace_parent")));
@@ -633,17 +642,22 @@ mod tests {
             drag_in: DragAction::Move,
             drag_out: DragAction::Copy,
             prompt_on_close: false,
+            downloads_link: false,
             workspace_parent: Some("/tmp/workspace-parent".to_string()),
         };
         config.save_to_path(&path).unwrap();
         let text = fs::read_to_string(&path).unwrap();
         let value: Value = serde_json::from_str(&text).unwrap();
         let object = value.as_object().unwrap();
-        assert_eq!(object.len(), 4);
+        assert_eq!(object.len(), 5);
         assert_eq!(object.get("drag_in").and_then(Value::as_str), Some("move"));
         assert_eq!(object.get("drag_out").and_then(Value::as_str), Some("copy"));
         assert_eq!(
             object.get("prompt_on_close").and_then(Value::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            object.get("downloads_link").and_then(Value::as_bool),
             Some(false)
         );
         assert_eq!(
@@ -660,6 +674,7 @@ mod tests {
             drag_in: DragAction::Copy,
             drag_out: DragAction::Move,
             prompt_on_close: true,
+            downloads_link: true,
             workspace_parent: None,
         };
         replaced.save_to_path(&path).unwrap();

@@ -12,6 +12,7 @@ Each process creates one private, uniquely named workspace directory at launch.
 - The workspace directory name has a `desktop-scratchpad.` prefix and a random suffix generated with exclusive directory creation. It is created with user-only permissions.
 - Failure to create the workspace is a startup error. The application reports the error and exits non-zero. It does not silently fall back to another location.
 - The workspace root is canonicalized once at startup. All managed paths are relative to this root.
+- While running with `downloads_link` enabled, the application creates `~/Downloads/scratchpad-link`, or `~/downloads/scratchpad-link` when only lowercase `downloads` exists, as a symlink to the workspace root. It is created only when the Downloads directory exists and the link path is unused. On close, the link is removed only if it still points to the workspace; an existing unrelated path is never overwritten or removed.
 
 The workspace directory is deleted recursively on close after the close flow completes. Trashed entries are outside the workspace and are not deleted with it. There is no recovery of an abandoned workspace after an abnormal process termination.
 

@@ -252,5 +252,6 @@ Settings are stored per user outside the workspace, persist across launches, and
 - Drag into workspace: Copy by default, or Move.
 - Drag out of workspace: Copy by default, or Move.
 - Ask before closing with unsaved items: On by default, or Off.
+- Create Downloads shortcut: On by default, or Off. When on, the running workspace is linked as `~/Downloads/scratchpad-link`, or `~/downloads/scratchpad-link` when only lowercase `downloads` exists. The symlink is removed on close when it still points to the workspace; an existing unrelated path is never overwritten or removed.
 
 For drag-in Move, external originals are removed only after the drop is accepted and the copy into the workspace succeeds. For drag-out Move, workspace originals are removed only after the external target accepts the move. If the other side cannot perform the configured move action, the drop falls back to copying and reports that.

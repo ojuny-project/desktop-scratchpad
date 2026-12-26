@@ -42,7 +42,9 @@ use crate::fs::watch::{
     reconcile_scan_result, ScanGeneration, ScanRequest, WatcherConfig, WatcherMessage,
     WorkspaceWatcher,
 };
-use crate::fs::workspace::{cleanup_workspace, create_workspace};
+use crate::fs::workspace::{
+    cleanup_workspace, create_downloads_link, create_workspace, DownloadsLink,
+};
 use crate::ui::canvas::{Canvas, CanvasDragPreview, CanvasHit, CanvasScene, RingInsertion};
 use crate::ui::chooser::{self, ConflictChoice, FolderChoice};
 use crate::ui::clipboard::{self, ClipboardMode, ClipboardResolution, InternalClipboard};
@@ -650,6 +652,7 @@ pub(crate) struct AppState {
     space_down: bool,
     press: Option<PressState>,
     box_select: Option<BoxSelectionState>,
+    downloads_link: Option<DownloadsLink>,
     pub(crate) drag_source_active: bool,
     drag_source_nodes: Vec<NodeId>,
     external_drop_preview: Option<(Option<NodeId>, bool)>,
@@ -1881,6 +1884,29 @@ impl AppState {
 
     fn show_status_only(&self, message: &str) {
         self.window.show_status_error(message);
+    }
+
+    fn sync_downloads_link(&mut self) -> Result<(), String> {
+        if self.config.downloads_link {
+            if self.downloads_link.is_some() {
+                return Ok(());
+            }
+            let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+                return Ok(());
+            };
+            if let Some(link) = create_downloads_link(&self.workspace_root, &home)
+                .map_err(|error| error.to_string())?
+            {
+                self.downloads_link = Some(link);
+            }
+            Ok(())
+        } else if let Some(link) = self.downloads_link.as_ref() {
+            link.cleanup().map_err(|error| error.to_string())?;
+            self.downloads_link = None;
+            Ok(())
+        } else {
+            Ok(())
+        }
     }
 
     fn assign_anchors_to_created(
@@ -4339,7 +4365,11 @@ fn wire_application(app: &Rc<RefCell<AppState>>) {
     let weak = Rc::downgrade(app);
     window.set_config_change_hook(move |config| {
         if let Some(app) = weak.upgrade() {
-            app.borrow_mut().config = config.clone();
+            let mut state = app.borrow_mut();
+            state.config = config.clone();
+            if let Err(error) = state.sync_downloads_link() {
+                state.show_operation_error("Downloads shortcut", &error);
+            }
         }
     });
 
@@ -4426,6 +4456,7 @@ fn create_window(
         space_down: false,
         press: None,
         box_select: None,
+        downloads_link: None,
         drag_source_active: false,
         drag_source_nodes: Vec::new(),
         external_drop_preview: None,
@@ -4463,6 +4494,7 @@ fn create_window(
     };
     let app = Rc::new(RefCell::new(state));
     app.borrow_mut().session_weak = Rc::downgrade(&app);
+    let startup_downloads_error = app.borrow_mut().sync_downloads_link().err();
     let metrics = app.borrow().window.canvas().metrics().node;
     {
         let mut state = app.borrow_mut();
@@ -4478,6 +4510,9 @@ fn create_window(
         window.present();
         window.canvas().grab_focus();
         window.show_startup_warnings();
+        if let Some(message) = startup_downloads_error {
+            window.show_toast(&format!("Downloads shortcut: {message}"));
+        }
     }
     app
 }
@@ -4560,6 +4595,11 @@ fn finish_close(app: &Rc<RefCell<AppState>>) {
     let clipboard = state.window.canvas().display().clipboard();
     clipboard::clear_clipboard(&clipboard);
     state.coordinator.shutdown_now();
+    if let Some(link) = state.downloads_link.take() {
+        if let Err(error) = link.cleanup() {
+            eprintln!("desktop-scratchpad: {error}");
+        }
+    }
     if let Err(error) = cleanup_workspace(&state.workspace_root) {
         eprintln!("desktop-scratchpad: {error}");
     }

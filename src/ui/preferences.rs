@@ -38,6 +38,7 @@ pub struct PreferencesController {
     drag_in_row: adw::ComboRow,
     drag_out_row: adw::ComboRow,
     prompt_on_close_row: adw::SwitchRow,
+    downloads_link_row: adw::SwitchRow,
     workspace_parent_row: adw::EntryRow,
     workspace_parent_button: gtk::Button,
     next_launch_row: adw::ActionRow,
@@ -163,6 +164,28 @@ impl PreferencesController {
         closing_group.set_title("Closing");
         closing_group.add(&prompt_on_close_row);
 
+        let downloads_link_row = adw::SwitchRow::new();
+        downloads_link_row.set_title("Create Downloads shortcut");
+        downloads_link_row
+            .set_subtitle("Links ~/Downloads/scratchpad-link to the workspace while running");
+        downloads_link_row.set_active(initial.downloads_link);
+        {
+            let config = config.clone();
+            let on_change = on_change.clone();
+            let save_path = save_path.clone();
+            let window_for_error = window.clone();
+            downloads_link_row.connect_active_notify(move |row| {
+                let active = row.is_active();
+                commit_config(
+                    &window_for_error,
+                    &config,
+                    &on_change,
+                    save_path.as_deref(),
+                    move |current| current.downloads_link = active,
+                );
+            });
+        }
+
         let workspace_parent_row = adw::EntryRow::new();
         workspace_parent_row.set_title("Workspace parent");
         workspace_parent_row.set_text(initial.workspace_parent.as_deref().unwrap_or(""));
@@ -244,6 +267,7 @@ impl PreferencesController {
 
         let workspace_group = adw::PreferencesGroup::new();
         workspace_group.set_title("Workspace");
+        workspace_group.add(&downloads_link_row);
         workspace_group.add(&workspace_parent_row);
         workspace_group.add(&next_launch_row);
 
@@ -257,6 +281,7 @@ impl PreferencesController {
             drag_in_row,
             drag_out_row,
             prompt_on_close_row,
+            downloads_link_row,
             workspace_parent_row,
             workspace_parent_button,
             next_launch_row,
@@ -286,6 +311,10 @@ impl PreferencesController {
 
     pub fn prompt_on_close_row(&self) -> &adw::SwitchRow {
         &self.prompt_on_close_row
+    }
+
+    pub fn downloads_link_row(&self) -> &adw::SwitchRow {
+        &self.downloads_link_row
     }
 
     pub fn workspace_parent_row(&self) -> &adw::EntryRow {
